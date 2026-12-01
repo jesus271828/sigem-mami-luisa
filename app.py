@@ -1460,6 +1460,31 @@ from sqlalchemy import text
 from xhtml2pdf import pisa
 
 
+def _columnas_tabla(tabla='inscripciones'):
+    try:
+        # PostgreSQL / Supabase
+        filas = db.session.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = :t"
+            ),
+            {'t': tabla}
+        ).fetchall()
+        cols = [f[0] for f in filas]
+        if cols:
+            return cols
+    except Exception:
+        db.session.rollback()
+
+    try:
+        # Respaldo para SQLite
+        filas = db.session.execute(text(f"PRAGMA table_info({tabla})")).fetchall()
+        return [f[1] for f in filas]
+    except Exception:
+        db.session.rollback()
+        return []
+
+
 def _formatear_fecha_nac(valor):
     if not valor:
         return ''
@@ -1477,23 +1502,17 @@ def _formatear_fecha_nac(valor):
 def _resolver_foto_inscripcion(valor_raw, static_dir, default_url, carpetas_candidatas):
     if not valor_raw:
         return default_url
-
-    # Si viene en bytes (bytea en PostgreSQL/Supabase)
     if isinstance(valor_raw, (bytes, bytearray, memoryview)):
         raw_bytes = bytes(valor_raw)
         if not raw_bytes:
             return default_url
-        b64 = base64.b64encode(raw_bytes).decode('ascii')
-        return f"data:image/jpeg;base64,{b64}"
+        return f"data:image/jpeg;base64,{base64.b64encode(raw_bytes).decode('ascii')}"
 
     valor_str = str(valor_raw).strip()
     if not valor_str:
         return default_url
-
     if valor_str.startswith(('http://', 'https://', 'data:image/')):
         return valor_str
-
-    # Si es una cadena base64 sin prefijo
     if len(valor_str) > 200 and '/' not in valor_str and '\\' not in valor_str:
         return f"data:image/jpeg;base64,{valor_str}"
 
@@ -1527,34 +1546,12 @@ def _resolver_logo(static_dir):
     return url_for('static', filename='img/logo_mami_luisa.png')
 
 
-def _obtener_inscripciones(buscar, grado):
-    sql = "SELECT * FROM inscripciones WHERE 1=1"
-    params = {}
-
-    if grado:
-        sql += " AND grado = :grado"
-        params['grado'] = grado
-
-    if buscar:
-        sql += (
-            " AND (CAST(id_estudiante AS TEXT) LIKE :q"
-            " OR LOWER(COALESCE(nombres, nombre, '')) LIKE LOWER(:q)"
-            " OR LOWER(COALESCE(apellidos, apellido, '')) LIKE LOWER(:q))"
-        )
-        params['q'] = f"%{buscar}%"
-
-    sql += " ORDER BY COALESCE(apellidos, apellido, '') ASC"
-    filas = db.session.execute(text(sql), params).mappings().all()
-
-    normalizados = []
-    for r in filas:
-        item = dict(r)
-        item['nombre_mostrar'] = item.get('nombres') or item.get('nombre') or ''
-        item['apellido_mostrar'] = item.get('apellidos') or item.get('apellido') or ''
-        item['nacimiento_fmt'] = _formatear_fecha_nac(item.get('fecha_nacimiento'))
-        item['id_mostrar'] = item.get('id_estudiante') or ''
-        normalizados.append(item)
-    return normalizados
+def _primer_match(columnas, candidatos):
+    cols_lower = {c.lower(): c for c in columnas}
+    for cand in candidatos:
+        if cand.lower() in cols_lower:
+            return cols_lower[cand.lower()]
+    return None
 
 
 @app.route('/matricula_fotografica')
@@ -1563,32 +1560,63 @@ def matricula_fotografica():
     grado = request.args.get('grado', '').strip()
     exportar_pdf = request.args.get('pdf', '0') == '1'
 
-    estudiantes = _obtener_inscripciones(buscar, grado)
+    cols = _columnas_tabla('inscripciones')
+    col_nombre = _primer_match(cols, ['nombres', 'nombre', 'nombre_estudiante', 'primer_nombre'])
+    col_apellido = _primer_match(cols, ['apellidos', 'apellido', 'apellido_estudiante', 'primer_apellido'])
+    col_nac = _primer_match(cols, ['fecha_nacimiento', 'nacimiento', 'fecha_nac'])
+    col_id_est = _primer_match(cols, ['id_estudiante', 'estudiante_id', 'matricula', 'id'])
+    col_grado = _primer_match(cols, ['grado', 'curso', 'nivel', 'grado_actual'])
+    col_foto = _primer_match(cols, ['foto', 'foto_url', 'imagen', 'photo', 'fotografia', 'foto_estudiante'])
 
-    grados = []
-    try:
-        filas_g = db.session.execute(
-            text("SELECT DISTINCT grado FROM inscripciones WHERE grado IS NOT NULL AND grado != '' ORDER BY grado ASC")
-        ).fetchall()
-        grados = [g[0] for g in filas_g]
-    except Exception:
-        db.session.rollback()
-        grados = []
+    sql = "SELECT * FROM inscripciones WHERE 1=1"
+    params = {}
 
+    if grado and col_grado:
+        sql += f' AND "{col_grado}" = :grado'
+        params['grado'] = grado
+
+    if buscar:
+        filtros_q = []
+        for c in (col_nombre, col_apellido, col_id_est):
+            if c:
+                filtros_q.append(f'LOWER(COALESCE(CAST("{c}" AS TEXT), \'\')) LIKE LOWER(:q)')
+        if filtros_q:
+            sql += " AND (" + " OR ".join(filtros_q) + ")"
+            params['q'] = f"%{buscar}%"
+
+    if col_apellido:
+        sql += f' ORDER BY "{col_apellido}" ASC'
+    elif col_nombre:
+        sql += f' ORDER BY "{col_nombre}" ASC'
+
+    filas = db.session.execute(text(sql), params).mappings().all()
+
+    estudiantes = []
     static_dir = os.path.join(current_app.root_path, 'static')
     logo_url = _resolver_logo(static_dir)
     default_foto_url = url_for('static', filename='img/default_student.png')
     carpetas_fotos = ['uploads', 'uploads/fotos', 'uploads/estudiantes', 'uploads/inscripciones', 'fotos', 'img']
 
-    for est in estudiantes:
-        foto_raw = (
-            est.get('foto')
-            or est.get('foto_url')
-            or est.get('imagen')
-            or est.get('photo')
-            or est.get('fotografia')
-        )
-        est['foto_url_web'] = _resolver_foto_inscripcion(foto_raw, static_dir, default_foto_url, carpetas_fotos)
+    for r in filas:
+        item = dict(r)
+        item['nombre_mostrar'] = item.get(col_nombre, '') if col_nombre else ''
+        item['apellido_mostrar'] = item.get(col_apellido, '') if col_apellido else ''
+        item['nacimiento_fmt'] = _formatear_fecha_nac(item.get(col_nac)) if col_nac else ''
+        item['id_mostrar'] = item.get(col_id_est, '') if col_id_est else ''
+        foto_raw = item.get(col_foto) if col_foto else None
+        item['foto_url_web'] = _resolver_foto_inscripcion(foto_raw, static_dir, default_foto_url, carpetas_fotos)
+        estudiantes.append(item)
+
+    grados = []
+    if col_grado:
+        try:
+            filas_g = db.session.execute(
+                text(f'SELECT DISTINCT "{col_grado}" FROM inscripciones WHERE "{col_grado}" IS NOT NULL AND CAST("{col_grado}" AS TEXT) != \'\' ORDER BY "{col_grado}" ASC')
+            ).fetchall()
+            grados = [g[0] for g in filas_g]
+        except Exception:
+            db.session.rollback()
+            grados = []
 
     contexto = {
         'estudiantes': estudiantes,
