@@ -1460,31 +1460,6 @@ from sqlalchemy import text
 from xhtml2pdf import pisa
 
 
-def _columnas_tabla(tabla='inscripciones'):
-    try:
-        # PostgreSQL / Supabase
-        filas = db.session.execute(
-            text(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_schema = 'public' AND table_name = :t"
-            ),
-            {'t': tabla}
-        ).fetchall()
-        cols = [f[0] for f in filas]
-        if cols:
-            return cols
-    except Exception:
-        db.session.rollback()
-
-    try:
-        # Respaldo para SQLite
-        filas = db.session.execute(text(f"PRAGMA table_info({tabla})")).fetchall()
-        return [f[1] for f in filas]
-    except Exception:
-        db.session.rollback()
-        return []
-
-
 def _formatear_fecha_nac(valor):
     if not valor:
         return ''
@@ -1499,9 +1474,10 @@ def _formatear_fecha_nac(valor):
     return texto
 
 
-def _resolver_foto_inscripcion(valor_raw, static_dir, default_url, carpetas_candidatas):
+def _resolver_foto_cedula(valor_raw, static_dir, default_url, carpetas_candidatas):
     if not valor_raw:
         return default_url
+
     if isinstance(valor_raw, (bytes, bytearray, memoryview)):
         raw_bytes = bytes(valor_raw)
         if not raw_bytes:
@@ -1509,12 +1485,16 @@ def _resolver_foto_inscripcion(valor_raw, static_dir, default_url, carpetas_cand
         return f"data:image/jpeg;base64,{base64.b64encode(raw_bytes).decode('ascii')}"
 
     valor_str = str(valor_raw).strip()
-    if not valor_str:
+    if not valor_str or valor_str.lower() in ('nan', 'none', 'null'):
         return default_url
+
     if valor_str.startswith(('http://', 'https://', 'data:image/')):
         return valor_str
-    if len(valor_str) > 200 and '/' not in valor_str and '\\' not in valor_str:
-        return f"data:image/jpeg;base64,{valor_str}"
+
+    # Base64 JPEG típico empieza con /9j/ (y PNG con iVBORw0KGgo)
+    if valor_str.startswith('/9j/') or (len(valor_str) > 150 and ' ' not in valor_str and not valor_str.startswith('uploads/')):
+        mime = 'image/png' if valor_str.startswith('iVBORw0KGgo') else 'image/jpeg'
+        return f"data:{mime};base64,{valor_str}"
 
     limpia = valor_str.lstrip('/').replace('\\', '/')
     if limpia.startswith('static/'):
@@ -1546,6 +1526,29 @@ def _resolver_logo(static_dir):
     return url_for('static', filename='img/logo_mami_luisa.png')
 
 
+def _columnas_tabla(tabla='inscripciones'):
+    try:
+        filas = db.session.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND table_name = :t"
+            ),
+            {'t': tabla}
+        ).fetchall()
+        cols = [f[0] for f in filas]
+        if cols:
+            return cols
+    except Exception:
+        db.session.rollback()
+
+    try:
+        filas = db.session.execute(text(f"PRAGMA table_info({tabla})")).fetchall()
+        return [f[1] for f in filas]
+    except Exception:
+        db.session.rollback()
+        return []
+
+
 def _primer_match(columnas, candidatos):
     cols_lower = {c.lower(): c for c in columnas}
     for cand in candidatos:
@@ -1566,7 +1569,7 @@ def matricula_fotografica():
     col_nac = _primer_match(cols, ['fecha_nacimiento', 'nacimiento', 'fecha_nac'])
     col_id_est = _primer_match(cols, ['id_estudiante', 'estudiante_id', 'matricula', 'id'])
     col_grado = _primer_match(cols, ['grado', 'curso', 'nivel', 'grado_actual'])
-    col_foto = _primer_match(cols, ['foto', 'foto_url', 'imagen', 'photo', 'fotografia', 'foto_estudiante'])
+    col_foto = _primer_match(cols, ['foto_estudiante_cedula', 'foto', 'foto_url', 'imagen', 'photo'])
 
     sql = "SELECT * FROM inscripciones WHERE 1=1"
     params = {}
@@ -1604,7 +1607,7 @@ def matricula_fotografica():
         item['nacimiento_fmt'] = _formatear_fecha_nac(item.get(col_nac)) if col_nac else ''
         item['id_mostrar'] = item.get(col_id_est, '') if col_id_est else ''
         foto_raw = item.get(col_foto) if col_foto else None
-        item['foto_url_web'] = _resolver_foto_inscripcion(foto_raw, static_dir, default_foto_url, carpetas_fotos)
+        item['foto_url_web'] = _resolver_foto_cedula(foto_raw, static_dir, default_foto_url, carpetas_fotos)
         estudiantes.append(item)
 
     grados = []
@@ -1648,28 +1651,6 @@ def matricula_fotografica():
         return "Error al generar el PDF", 500
 
     return render_template('matricula_fotografica.html', **contexto)
-
-@app.route('/debug_foto_inscripcion')
-def debug_foto_inscripcion():
-    cols = _columnas_tabla('inscripciones')
-    fila = db.session.execute(text("SELECT * FROM inscripciones LIMIT 1")).mappings().first()
-    if not fila:
-        return {"error": "No hay filas en inscripciones"}
-
-    resumen = {}
-    for k, v in dict(fila).items():
-        if v is None:
-            resumen[k] = None
-        elif isinstance(v, (bytes, bytearray, memoryview)):
-            resumen[k] = f"<bytes len={len(bytes(v))}>"
-        else:
-            s = str(v)
-            resumen[k] = s[:100] + (f"... (len={len(s)})" if len(s) > 100 else "")
-
-    return {
-        "columnas": cols,
-        "primera_fila": resumen
-    }
 
 ##############################################################################
 
