@@ -1451,64 +1451,58 @@ def buscar_emergencia():
 
 ##############################################################################
 
-@app.route('/matricula_fotografica')
-def matricula_fotografica():
-    # Aquí traes los estudiantes desde tu BD (ej. SQLAlchemy / SQLite / PostgreSQL)
-    # estudiantes = Estudiante.query.order_by(Estudiante.apellidos.asc()).all()
-    
-    return render_template(
-        'matricula_fotografica.html',  # Ajusta la carpeta si está en subcarpeta, ej: 'reportes/matricula_fotografica.html'
-        estudiantes=estudiantes
-    )
-
 import os
+from io import BytesIO
 from flask import render_template, request, make_response, current_app
 from xhtml2pdf import pisa
-from io import BytesIO
 
-@app.route('/matricula-fotografica')
+
+@app.route('/matricula_fotografica')
 def matricula_fotografica():
     grado = request.args.get('grado', 'PRIMERO')
     seccion = request.args.get('seccion', 'A')
-    
+    exportar_pdf = request.args.get('pdf', '0') == '1'
+
     # Ajusta esta consulta a tu modelo SQLAlchemy (ej. Estudiante)
     estudiantes = Estudiante.query.filter_by(
-        grado=grado, 
-        seccion=seccion, 
+        grado=grado,
+        seccion=seccion,
         activo=True
     ).order_by(Estudiante.apellidos.asc()).all()
 
-    # Ruta absoluta para que xhtml2pdf encuentre el logo y las fotos
     static_dir = os.path.join(current_app.root_path, 'static')
     logo_path = os.path.join(static_dir, 'img', 'logo_mami_luisa.png')
+    default_foto = os.path.join(static_dir, 'img', 'default_student.png')
 
     for est in estudiantes:
-        # Asumiendo que est.foto guarda algo como 'uploads/fotos/juan.jpg'
         if est.foto:
             est.foto_abs = os.path.join(static_dir, est.foto)
         else:
-            est.foto_abs = os.path.join(static_dir, 'img', 'default_student.png')
+            est.foto_abs = default_foto
 
-    html = render_template(
-        'reportes/matricula_fotografica.html',
-        estudiantes=estudiantes,
-        grado=grado,
-        seccion=seccion,
-        logo_path=logo_path,
-        anio_escolar="2025-2026"
-    )
+    contexto = {
+        'estudiantes': estudiantes,
+        'grado': grado,
+        'seccion': seccion,
+        'logo_path': logo_path,
+        'anio_escolar': '2025-2026'
+    }
 
-    # Generar PDF con xhtml2pdf
-    result = BytesIO()
-    pdf = pisa.pisaDocument(BytesIO(html.encode("UTF-8")), result)
-    
-    if not pdf.err:
-        response = make_response(result.getvalue())
-        response.headers['Content-Type'] = 'application/pdf'
-        response.headers['Content-Disposition'] = f'inline; filename=Matricula_Fotografica_{grado}_{seccion}.pdf'
-        return response
-    
-    return "Error al generar el PDF", 500
+    if exportar_pdf:
+        html = render_template('reportes/matricula_fotografica.html', **contexto)
+        result = BytesIO()
+        pdf = pisa.pisaDocument(BytesIO(html.encode('UTF-8')), result)
+
+        if not pdf.err:
+            response = make_response(result.getvalue())
+            response.headers['Content-Type'] = 'application/pdf'
+            response.headers['Content-Disposition'] = f'inline; filename=Matricula_Fotografica_{grado}_{seccion}.pdf'
+            return response
+
+        return "Error al generar el PDF", 500
+
+    # Vista HTML normal (si tu archivo está directo en templates/, usa 'matricula_fotografica.html')
+    return render_template('matricula_fotografica.html', **contexto)
 
 ##############################################################################
 
