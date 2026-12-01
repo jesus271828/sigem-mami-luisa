@@ -1451,11 +1451,12 @@ def buscar_emergencia():
 
 ##############################################################################
 
+import base64
 import os
 from io import BytesIO
 from datetime import datetime
-from flask import render_template, request, make_response, current_app, url_for, text
-from sqlalchemy import or_
+from flask import render_template, request, make_response, current_app, url_for
+from sqlalchemy import text
 from xhtml2pdf import pisa
 
 
@@ -1473,14 +1474,28 @@ def _formatear_fecha_nac(valor):
     return texto
 
 
-def _resolver_url_imagen(valor_raw, static_dir, default_url, carpetas_candidatas):
+def _resolver_foto_inscripcion(valor_raw, static_dir, default_url, carpetas_candidatas):
     if not valor_raw:
         return default_url
+
+    # Si viene en bytes (bytea en PostgreSQL/Supabase)
+    if isinstance(valor_raw, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(valor_raw)
+        if not raw_bytes:
+            return default_url
+        b64 = base64.b64encode(raw_bytes).decode('ascii')
+        return f"data:image/jpeg;base64,{b64}"
+
     valor_str = str(valor_raw).strip()
     if not valor_str:
         return default_url
+
     if valor_str.startswith(('http://', 'https://', 'data:image/')):
         return valor_str
+
+    # Si es una cadena base64 sin prefijo
+    if len(valor_str) > 200 and '/' not in valor_str and '\\' not in valor_str:
+        return f"data:image/jpeg;base64,{valor_str}"
 
     limpia = valor_str.lstrip('/').replace('\\', '/')
     if limpia.startswith('static/'):
@@ -1512,48 +1527,27 @@ def _resolver_logo(static_dir):
     return url_for('static', filename='img/logo_mami_luisa.png')
 
 
-def _obtener_registros_inscripcion(buscar, grado):
-    modelo_insc = globals().get('Inscripcion')
-    if modelo_insc is not None and hasattr(modelo_insc, 'query'):
-        query = modelo_insc.query
-        if grado and hasattr(modelo_insc, 'grado'):
-            query = query.filter(modelo_insc.grado == grado)
-        if buscar:
-            condiciones = []
-            for campo in ('nombres', 'nombre', 'apellidos', 'apellido', 'id_estudiante', 'matricula', 'codigo'):
-                if hasattr(modelo_insc, campo):
-                    condiciones.append(getattr(modelo_insc, campo).cast(str).ilike(f"%{buscar}%"))
-            if buscar.isdigit() and hasattr(modelo_insc, 'id_estudiante'):
-                condiciones.append(modelo_insc.id_estudiante == int(buscar))
-            if condiciones:
-                query = query.filter(or_(*condiciones))
-        if hasattr(modelo_insc, 'apellidos'):
-            query = query.order_by(modelo_insc.apellidos.asc())
-        elif hasattr(modelo_insc, 'apellido'):
-            query = query.order_by(modelo_insc.apellido.asc())
-        filas = query.all()
-        registros = [{col.name: getattr(f, col.name) for col in f.__table__.columns} for f in filas]
-    else:
-        # Consulta directa a la tabla 'inscripcion' si no hay clase Inscripcion
-        sql = "SELECT * FROM inscripcion WHERE 1=1"
-        params = {}
-        if grado:
-            sql += " AND grado = :grado"
-            params['grado'] = grado
-        if buscar:
-            sql += (
-                " AND (CAST(id_estudiante AS TEXT) LIKE :q"
-                " OR LOWER(COALESCE(nombres, nombre, '')) LIKE LOWER(:q)"
-                " OR LOWER(COALESCE(apellidos, apellido, '')) LIKE LOWER(:q))"
-            )
-            params['q'] = f"%{buscar}%"
-        sql += " ORDER BY COALESCE(apellidos, apellido, '') ASC"
-        filas = db.session.execute(text(sql), params).mappings().all()
-        registros = [dict(r) for r in filas]
+def _obtener_inscripciones(buscar, grado):
+    sql = "SELECT * FROM inscripciones WHERE 1=1"
+    params = {}
 
-    # Normaliza campos clave para la plantilla
+    if grado:
+        sql += " AND grado = :grado"
+        params['grado'] = grado
+
+    if buscar:
+        sql += (
+            " AND (CAST(id_estudiante AS TEXT) LIKE :q"
+            " OR LOWER(COALESCE(nombres, nombre, '')) LIKE LOWER(:q)"
+            " OR LOWER(COALESCE(apellidos, apellido, '')) LIKE LOWER(:q))"
+        )
+        params['q'] = f"%{buscar}%"
+
+    sql += " ORDER BY COALESCE(apellidos, apellido, '') ASC"
+    filas = db.session.execute(text(sql), params).mappings().all()
+
     normalizados = []
-    for r in registros:
+    for r in filas:
         item = dict(r)
         item['nombre_mostrar'] = item.get('nombres') or item.get('nombre') or ''
         item['apellido_mostrar'] = item.get('apellidos') or item.get('apellido') or ''
@@ -1569,16 +1563,16 @@ def matricula_fotografica():
     grado = request.args.get('grado', '').strip()
     exportar_pdf = request.args.get('pdf', '0') == '1'
 
-    estudiantes = _obtener_registros_inscripcion(buscar, grado)
+    estudiantes = _obtener_inscripciones(buscar, grado)
 
-    # Lista de grados desde la tabla inscripcion
     grados = []
     try:
         filas_g = db.session.execute(
-            text("SELECT DISTINCT grado FROM inscripcion WHERE grado IS NOT NULL AND grado != '' ORDER BY grado ASC")
+            text("SELECT DISTINCT grado FROM inscripciones WHERE grado IS NOT NULL AND grado != '' ORDER BY grado ASC")
         ).fetchall()
         grados = [g[0] for g in filas_g]
     except Exception:
+        db.session.rollback()
         grados = []
 
     static_dir = os.path.join(current_app.root_path, 'static')
@@ -1587,8 +1581,14 @@ def matricula_fotografica():
     carpetas_fotos = ['uploads', 'uploads/fotos', 'uploads/estudiantes', 'uploads/inscripciones', 'fotos', 'img']
 
     for est in estudiantes:
-        foto_raw = est.get('foto') or est.get('foto_url') or est.get('imagen') or est.get('photo')
-        est['foto_url_web'] = _resolver_url_imagen(foto_raw, static_dir, default_foto_url, carpetas_fotos)
+        foto_raw = (
+            est.get('foto')
+            or est.get('foto_url')
+            or est.get('imagen')
+            or est.get('photo')
+            or est.get('fotografia')
+        )
+        est['foto_url_web'] = _resolver_foto_inscripcion(foto_raw, static_dir, default_foto_url, carpetas_fotos)
 
     contexto = {
         'estudiantes': estudiantes,
