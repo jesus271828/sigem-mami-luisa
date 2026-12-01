@@ -1455,75 +1455,9 @@ import base64
 import os
 from io import BytesIO
 from datetime import datetime
-from flask import render_template, request, make_response, current_app, url_for
+from flask import render_template, request, make_response, current_app, url_for, send_from_directory
 from sqlalchemy import text
 from xhtml2pdf import pisa
-
-
-def _formatear_fecha_nac(valor):
-    if not valor:
-        return ''
-    if hasattr(valor, 'strftime'):
-        return valor.strftime('%d-%m-%Y')
-    texto = str(valor).strip()
-    for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y', '%Y/%m/%d'):
-        try:
-            return datetime.strptime(texto[:10], fmt).strftime('%d-%m-%Y')
-        except ValueError:
-            continue
-    return texto
-
-
-def _resolver_foto_cedula(valor_raw, static_dir, default_url, carpetas_candidatas):
-    if not valor_raw:
-        return default_url
-
-    if isinstance(valor_raw, (bytes, bytearray, memoryview)):
-        raw_bytes = bytes(valor_raw)
-        if not raw_bytes:
-            return default_url
-        return f"data:image/jpeg;base64,{base64.b64encode(raw_bytes).decode('ascii')}"
-
-    valor_str = str(valor_raw).strip()
-    if not valor_str or valor_str.lower() in ('nan', 'none', 'null'):
-        return default_url
-
-    if valor_str.startswith(('http://', 'https://', 'data:image/')):
-        return valor_str
-
-    # Base64 JPEG típico empieza con /9j/ (y PNG con iVBORw0KGgo)
-    if valor_str.startswith('/9j/') or (len(valor_str) > 150 and ' ' not in valor_str and not valor_str.startswith('uploads/')):
-        mime = 'image/png' if valor_str.startswith('iVBORw0KGgo') else 'image/jpeg'
-        return f"data:{mime};base64,{valor_str}"
-
-    limpia = valor_str.lstrip('/').replace('\\', '/')
-    if limpia.startswith('static/'):
-        limpia = limpia[len('static/'):]
-
-    if os.path.isfile(os.path.join(static_dir, limpia)):
-        return url_for('static', filename=limpia)
-
-    nombre_archivo = os.path.basename(limpia)
-    for carpeta in carpetas_candidatas:
-        candidata_rel = f"{carpeta.strip('/')}/{nombre_archivo}"
-        if os.path.isfile(os.path.join(static_dir, candidata_rel)):
-            return url_for('static', filename=candidata_rel)
-
-    return url_for('static', filename=limpia)
-
-
-def _resolver_logo(static_dir):
-    for rel in (
-        'img/logo_mami_luisa.png',
-        'img/logo_mami_luisa.jpg',
-        'img/logo.png',
-        'img/logo.jpg',
-        'logo_mami_luisa.png',
-        'logo.png',
-    ):
-        if os.path.isfile(os.path.join(static_dir, rel)):
-            return url_for('static', filename=rel)
-    return url_for('static', filename='img/logo_mami_luisa.png')
 
 
 def _columnas_tabla(tabla='inscripciones'):
@@ -1555,6 +1489,101 @@ def _primer_match(columnas, candidatos):
         if cand.lower() in cols_lower:
             return cols_lower[cand.lower()]
     return None
+
+
+def _formatear_fecha_nac(valor):
+    if not valor:
+        return ''
+    if hasattr(valor, 'strftime'):
+        return valor.strftime('%d-%m-%Y')
+    texto = str(valor).strip()
+    for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y', '%Y/%m/%d'):
+        try:
+            return datetime.strptime(texto[:10], fmt).strftime('%d-%m-%Y')
+        except ValueError:
+            continue
+    return texto
+
+
+@app.route('/uploads/<path:filename>')
+def servir_upload_matricula(filename):
+    for base in (
+        os.path.join(current_app.root_path, 'uploads'),
+        os.path.join(current_app.root_path, 'static', 'uploads'),
+    ):
+        ruta_completa = os.path.join(base, filename)
+        if os.path.isfile(ruta_completa):
+            return send_from_directory(base, filename)
+    return "Archivo no encontrado", 404
+
+
+def _resolver_foto_cedula(valor_raw, static_dir, default_url, carpetas_candidatas):
+    if not valor_raw:
+        return default_url
+
+    if isinstance(valor_raw, (bytes, bytearray, memoryview)):
+        raw_bytes = bytes(valor_raw)
+        if not raw_bytes:
+            return default_url
+        return f"data:image/jpeg;base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+
+    valor_str = str(valor_raw).strip()
+    if not valor_str or valor_str.lower() in ('nan', 'none', 'null'):
+        return default_url
+
+    if valor_str.startswith(('http://', 'https://', 'data:image/')):
+        return valor_str
+
+    # Base64 sin prefijo (JPEG empieza por /9j/, PNG por iVBORw0KGgo)
+    if valor_str.startswith('/9j/') or (
+        len(valor_str) > 150 and ' ' not in valor_str and not valor_str.startswith(('uploads/', '/uploads/', 'static/'))
+    ):
+        mime = 'image/png' if valor_str.startswith('iVBORw0KGgo') else 'image/jpeg'
+        return f"data:{mime};base64,{valor_str}"
+
+    limpia = valor_str.lstrip('/').replace('\\', '/')
+
+    if limpia.startswith('uploads/'):
+        subpath = limpia[len('uploads/'):]
+        raiz_uploads = os.path.join(current_app.root_path, 'uploads')
+        if os.path.isfile(os.path.join(raiz_uploads, subpath)):
+            return url_for('servir_upload_matricula', filename=subpath)
+        static_uploads = os.path.join(static_dir, 'uploads')
+        if os.path.isfile(os.path.join(static_uploads, subpath)):
+            return url_for('static', filename=f"uploads/{subpath}")
+
+    if limpia.startswith('static/'):
+        limpia = limpia[len('static/'):]
+
+    if os.path.isfile(os.path.join(static_dir, limpia)):
+        return url_for('static', filename=limpia)
+
+    nombre_archivo = os.path.basename(limpia)
+    for carpeta in carpetas_candidatas:
+        carpeta_limpia = carpeta.strip('/')
+        if carpeta_limpia == 'uploads':
+            raiz_uploads = os.path.join(current_app.root_path, 'uploads')
+            if os.path.isfile(os.path.join(raiz_uploads, nombre_archivo)):
+                return url_for('servir_upload_matricula', filename=nombre_archivo)
+        candidata_rel = f"{carpeta_limpia}/{nombre_archivo}"
+        if os.path.isfile(os.path.join(static_dir, candidata_rel)):
+            return url_for('static', filename=candidata_rel)
+
+    return default_url
+
+
+def _resolver_logo(static_dir):
+    for rel in (
+        'img/logo_mami_luisa.png',
+        'img/logo_mami_luisa.jpg',
+        'img/logo.png',
+        'img/logo.jpg',
+        'logo_mami_luisa.png',
+        'logo.png',
+    ):
+        if os.path.isfile(os.path.join(static_dir, rel)):
+            return url_for('static', filename=rel)
+    return url_for('static', filename='img/logo_mami_luisa.png')
 
 
 @app.route('/matricula_fotografica')
@@ -1614,7 +1643,11 @@ def matricula_fotografica():
     if col_grado:
         try:
             filas_g = db.session.execute(
-                text(f'SELECT DISTINCT "{col_grado}" FROM inscripciones WHERE "{col_grado}" IS NOT NULL AND CAST("{col_grado}" AS TEXT) != \'\' ORDER BY "{col_grado}" ASC')
+                text(
+                    f'SELECT DISTINCT "{col_grado}" FROM inscripciones '
+                    f'WHERE "{col_grado}" IS NOT NULL AND CAST("{col_grado}" AS TEXT) != \'\' '
+                    f'ORDER BY "{col_grado}" ASC'
+                )
             ).fetchall()
             grados = [g[0] for g in filas_g]
         except Exception:
@@ -1637,8 +1670,8 @@ def matricula_fotografica():
             if url_w.startswith(('http://', 'https://', 'data:image/')):
                 est['foto_abs'] = url_w
             else:
-                rel = url_w.replace('/static/', '', 1).lstrip('/')
-                est['foto_abs'] = os.path.join(static_dir, rel)
+                rel = url_w.replace('/static/', '', 1).replace('/uploads/', 'uploads/', 1).lstrip('/')
+                est['foto_abs'] = os.path.join(current_app.root_path, rel)
 
         html = render_template('matricula_fotografica.html', **contexto)
         result = BytesIO()
