@@ -2,166 +2,263 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Matrícula Fotográfica | SIGEM Mami Luisa</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
     <style>
-        @page {
-            size: letter portrait;
-            margin: 1cm 1.2cm;
-        }
         body {
+            background-color: #f0f2f5;
             font-family: Helvetica, Arial, sans-serif;
-            font-size: 10pt;
             color: #111;
         }
-        /* Encabezado */
+
+        /* Hoja tipo carta en pantalla */
+        .sheet-container {
+            background: #ffffff;
+            max-width: 850px;
+            margin: 20px auto;
+            padding: 25px 30px;
+            box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
+            border-radius: 6px;
+        }
+
+        /* Encabezado Institucional */
         .header-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 12px;
+            margin-bottom: 14px;
         }
         .header-table td {
             vertical-align: middle;
         }
         .logo-cell {
-            width: 14%;
+            width: 13%;
         }
         .logo-cell img {
-            width: 68px;
+            width: 72px;
             height: auto;
         }
         .school-info {
-            width: 48%;
+            width: 50%;
             text-align: left;
-            padding-left: 5px;
+            padding-left: 8px;
         }
         .school-name {
-            font-size: 11.5pt;
+            font-size: 13pt;
             font-weight: bold;
             color: #1b365d;
             margin: 0;
         }
         .school-motto {
             font-style: italic;
-            font-size: 8.5pt;
+            font-size: 9pt;
             color: #444;
             margin: 2px 0;
         }
         .school-meta {
-            font-size: 8.5pt;
+            font-size: 9pt;
             font-weight: bold;
             margin: 1px 0;
         }
         .doc-title-cell {
-            width: 38%;
+            width: 37%;
             text-align: right;
         }
         .doc-title {
-            font-size: 10.5pt;
+            font-size: 11.5pt;
             font-weight: bold;
             color: #1b365d;
             text-transform: uppercase;
         }
         .doc-grade {
-            font-size: 9.5pt;
+            font-size: 10.5pt;
             font-weight: bold;
             margin-top: 2px;
         }
         .doc-level {
-            font-size: 8pt;
+            font-size: 8.5pt;
             color: #333;
         }
 
-        /* Tabla de estudiantes */
+        /* Tabla por cada estudiante */
         .student-table {
             width: 100%;
             border-collapse: collapse;
-            margin-bottom: 6px;
-            page-break-inside: avoid; /* Evita que un estudiante se parta entre dos páginas */
+            margin-bottom: 8px;
+            page-break-inside: avoid;
+            break-inside: avoid;
         }
         .student-table td {
             border: 1px solid #333;
-            padding: 4px 8px;
+            padding: 5px 10px;
             vertical-align: middle;
         }
         .col-num {
             width: 8%;
             text-align: center;
             font-weight: bold;
-            font-size: 11pt;
+            font-size: 12pt;
             vertical-align: top !important;
-            padding-top: 8px !important;
+            padding-top: 10px !important;
         }
         .col-photo {
             width: 22%;
             text-align: center;
-            padding: 3px !important;
+            padding: 4px !important;
+            background-color: #fff;
         }
         .col-photo img {
-            width: 95px;
-            height: 110px;
+            width: 100px;
+            height: 115px;
             object-fit: cover;
+            border-radius: 2px;
         }
         .col-label {
             width: 24%;
-            font-size: 9pt;
+            font-size: 9.5pt;
             color: #222;
-            background-color: #f9f9f9;
+            background-color: #f8f9fa;
+            letter-spacing: 0.3px;
         }
         .col-value {
             width: 46%;
-            font-size: 9.5pt;
+            font-size: 10pt;
         }
         .bold-name {
             font-weight: bold;
+        }
+
+        /* Configuración exacta para impresión */
+        @media print {
+            @page {
+                size: letter portrait;
+                margin: 1cm 1.2cm;
+            }
+            body {
+                background: #fff !important;
+                margin: 0;
+                padding: 0;
+            }
+            .sheet-container {
+                box-shadow: none !important;
+                margin: 0 !important;
+                padding: 0 !important;
+                max-width: 100% !important;
+                width: 100% !important;
+            }
+            .no-print {
+                display: none !important;
+            }
         }
     </style>
 </head>
 <body>
 
-    <!-- ENCABEZADO -->
-    <table class="header-table">
-        <tr>
-            <td class="logo-cell">
-                <img src="{{ logo_path }}" alt="Logo">
-            </td>
-            <td class="school-info">
-                <div class="school-name">Centro Educativo Mami Luisa S.R.L</div>
-                <div class="school-motto">"Educando con amor para un mundo mejor"</div>
-                <div class="school-meta">Año Escolar {{ anio_escolar }}</div>
-                <div class="school-meta" style="font-weight: normal;">Jornada Escolar Regular.</div>
-            </td>
-            <td class="doc-title-cell">
-                <div class="doc-title">MATRÍCULA FOTOGRÁFICA</div>
-                <div class="doc-grade">{{ grado }} {{ seccion }}</div>
-                <div class="doc-level">Nivel Primario, Primer Ciclo.</div>
-            </td>
-        </tr>
-    </table>
+    <!-- BARRA DE BÚSQUEDA Y ACCIONES (OCULTA AL IMPRIMIR) -->
+    <div class="container mt-3 no-print" style="max-width: 850px;">
+        <div class="card p-3 shadow-sm border-0" style="border-radius: 12px;">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+                <h6 class="mb-0 fw-bold text-primary">
+                    <i class="fas fa-images me-2"></i>Matrícula Fotográfica ({{ estudiantes|length }} estudiantes)
+                </h6>
+                <a href="/menu_buscar" class="btn btn-sm btn-outline-secondary">
+                    <i class="fas fa-arrow-left me-1"></i> Volver a Búsqueda
+                </a>
+            </div>
 
-    <!-- BLOQUES POR ESTUDIANTE -->
-    {% for est in estudiantes %}
-    <table class="student-table">
-        <tr>
-            <td class="col-num" rowspan="4">{{ "%02d" % loop.index }}</td>
-            <td class="col-photo" rowspan="4">
-                <img src="{{ est.foto_abs }}" alt="Foto">
-            </td>
-            <td class="col-label">NOMBRE (S)</td>
-            <td class="col-value bold-name">{{ est.nombres }}</td>
-        </tr>
-        <tr>
-            <td class="col-label">APELLIDO (S)</td>
-            <td class="col-value">{{ est.apellidos }}</td>
-        </tr>
-        <tr>
-            <td class="col-label">NACIMIENTO</td>
-            <td class="col-value">{{ est.fecha_nacimiento.strftime('%d-%m-%Y') if est.fecha_nacimiento else '' }}</td>
-        </tr>
-        <tr>
-            <td class="col-label">ID</td>
-            <td class="col-value">{{ est.id_sigerd or est.id }}</td>
-        </tr>
-    </table>
-    {% endfor %}
+            <form method="GET" action="{{ url_for('matricula_fotografica') }}" class="row g-2 align-items-center">
+                <div class="col-md-5">
+                    <input type="text" name="q" value="{{ buscar or '' }}" class="form-control"
+                           placeholder="Buscar por nombre, apellido o ID...">
+                </div>
+
+                {% if grados %}
+                <div class="col-md-3">
+                    <select name="grado" class="form-select">
+                        <option value="">Todos los grados</option>
+                        {% for g in grados %}
+                        <option value="{{ g }}" {% if g == grado %}selected{% endif %}>{{ g }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+
+                <div class="col-md-4 d-flex gap-2">
+                    <button type="submit" class="btn btn-primary">
+                        <i class="fas fa-search"></i> Buscar
+                    </button>
+                    <a href="{{ url_for('matricula_fotografica') }}" class="btn btn-outline-secondary" title="Limpiar filtros">
+                        Limpiar
+                    </a>
+                    <button type="button" onclick="window.print()" class="btn btn-success ms-auto">
+                        <i class="fas fa-print me-1"></i> Imprimir
+                    </button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- DOCUMENTO IMPRIMIBLE -->
+    <div class="sheet-container">
+        <!-- ENCABEZADO -->
+        <table class="header-table">
+            <tr>
+                <td class="logo-cell">
+                    <img src="{{ logo_url or url_for('static', filename='img/logo_mami_luisa.png') }}"
+                         alt="Logo"
+                         onerror="this.style.display='none'">
+                </td>
+                <td class="school-info">
+                    <div class="school-name">Centro Educativo Mami Luisa S.R.L</div>
+                    <div class="school-motto">"Educando con amor para un mundo mejor"</div>
+                    <div class="school-meta">Año Escolar {{ anio_escolar or '2025-2026' }}</div>
+                    <div class="school-meta" style="font-weight: normal;">Jornada Escolar Regular.</div>
+                </td>
+                <td class="doc-title-cell">
+                    <div class="doc-title">MATRÍCULA FOTOGRÁFICA</div>
+                    <div class="doc-grade">{{ grado if grado else 'TODOS LOS GRADOS' }}</div>
+                    <div class="doc-level">Nivel Primario, Primer Ciclo.</div>
+                </td>
+            </tr>
+        </table>
+
+        <!-- FICHAS DE ESTUDIANTES -->
+        {% if estudiantes %}
+            {% for est in estudiantes %}
+            <table class="student-table">
+                <tr>
+                    <td class="col-num" rowspan="4">{{ "%02d" % loop.index }}</td>
+                    <td class="col-photo" rowspan="4">
+                        <img src="{{ est.foto_url_web }}"
+                             alt="Foto de {{ est.nombres or est.nombre }}"
+                             onerror="this.onerror=null; this.src='https://via.placeholder.com/100x115?text=Sin+Foto';">
+                    </td>
+                    <td class="col-label">NOMBRE (S)</td>
+                    <td class="col-value bold-name">{{ est.nombres or est.nombre or '' }}</td>
+                </tr>
+                <tr>
+                    <td class="col-label">APELLIDO (S)</td>
+                    <td class="col-value">{{ est.apellidos or est.apellido or '' }}</td>
+                </tr>
+                <tr>
+                    <td class="col-label">NACIMIENTO</td>
+                    <td class="col-value">
+                        {{ est.nacimiento_fmt or (est.fecha_nacimiento.strftime('%d-%m-%Y') if est.fecha_nacimiento else '') }}
+                    </td>
+                </tr>
+                <tr>
+                    <td class="col-label">ID</td>
+                    <td class="col-value">{{ est.id_sigerd or est.matricula or est.id }}</td>
+                </tr>
+            </table>
+            {% endfor %}
+        {% else %}
+            <div class="alert alert-warning text-center my-4">
+                No se encontraron estudiantes con ese criterio de búsqueda.
+            </div>
+        {% endif %}
+    </div>
 
 </body>
 </html>

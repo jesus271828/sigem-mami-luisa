@@ -1453,78 +1453,113 @@ def buscar_emergencia():
 
 import os
 from io import BytesIO
-from flask import render_template, request, make_response, current_app
+from flask import render_template, request, make_response, current_app, url_for
+from sqlalchemy import or_
 from xhtml2pdf import pisa
 
 
 @app.route('/matricula_fotografica')
 def matricula_fotografica():
+    buscar = request.args.get('q', '').strip()
     grado = request.args.get('grado', '').strip()
-    seccion = request.args.get('seccion', '').strip()
     exportar_pdf = request.args.get('pdf', '0') == '1'
 
     query = Estudiante.query
 
-    # Aplica filtros solo si el modelo Estudiante tiene esas columnas y se envió el parámetro
     if grado and hasattr(Estudiante, 'grado'):
         query = query.filter(Estudiante.grado == grado)
-
-    if seccion and hasattr(Estudiante, 'seccion'):
-        query = query.filter(Estudiante.seccion == seccion)
 
     if hasattr(Estudiante, 'activo'):
         query = query.filter(Estudiante.activo.is_(True))
 
-    # Ordena de forma segura según las columnas disponibles en Estudiante
+    # Buscador por nombre, apellido o ID / matrícula
+    if buscar:
+        condiciones = []
+        for campo in ('nombres', 'nombre', 'apellidos', 'apellido', 'matricula', 'codigo', 'id_sigerd'):
+            if hasattr(Estudiante, campo):
+                condiciones.append(getattr(Estudiante, campo).ilike(f"%{buscar}%"))
+        if buscar.isdigit():
+            condiciones.append(Estudiante.id == int(buscar))
+        if condiciones:
+            query = query.filter(or_(*condiciones))
+
     if hasattr(Estudiante, 'apellidos'):
         query = query.order_by(Estudiante.apellidos.asc())
     elif hasattr(Estudiante, 'apellido'):
         query = query.order_by(Estudiante.apellido.asc())
+    else:
+        query = query.order_by(Estudiante.id.asc())
 
     estudiantes = query.all()
 
-    static_dir = os.path.join(current_app.root_path, 'static')
-    logo_path = os.path.join(static_dir, 'img', 'logo_mami_luisa.png')
-    default_foto = os.path.join(static_dir, 'img', 'default_student.png')
+    # Lista de grados disponibles para el filtro desplegable
+    grados = []
+    if hasattr(Estudiante, 'grado'):
+        filas_grado = Estudiante.query.with_entities(Estudiante.grado).distinct().all()
+        grados = [g[0] for g in filas_grado if g[0]]
+
+    logo_url = url_for('static', filename='img/logo_mami_luisa.png')
+    default_foto_url = url_for('static', filename='img/default_student.png')
 
     for est in estudiantes:
-        foto_rel = getattr(est, 'foto', None) or getattr(est, 'foto_url', None)
-        if foto_rel:
-            # Evita duplicar 'static/' si el campo ya lo incluye
-            foto_limpia = foto_rel.lstrip('/')
-            if foto_limpia.startswith('static/'):
-                est.foto_abs = os.path.join(current_app.root_path, foto_limpia)
+        foto_raw = (
+            getattr(est, 'foto', None)
+            or getattr(est, 'foto_url', None)
+            or getattr(est, 'imagen', None)
+            or getattr(est, 'photo', None)
+        )
+        if foto_raw:
+            foto_str = str(foto_raw).strip()
+            if foto_str.startswith('http://') or foto_str.startswith('https://'):
+                est.foto_url_web = foto_str
             else:
-                est.foto_abs = os.path.join(static_dir, foto_limpia)
+                limpia = foto_str.lstrip('/')
+                if limpia.startswith('static/'):
+                    limpia = limpia[len('static/'):]
+                est.foto_url_web = url_for('static', filename=limpia)
         else:
-            est.foto_abs = default_foto
+            est.foto_url_web = default_foto_url
+
+        # Normaliza la fecha de nacimiento según el nombre de columna que tenga tu modelo
+        nacimiento_raw = (
+            getattr(est, 'fecha_nacimiento', None)
+            or getattr(est, 'nacimiento', None)
+            or getattr(est, 'fecha_nac', None)
+        )
+        if nacimiento_raw and hasattr(nacimiento_raw, 'strftime'):
+            est.nacimiento_fmt = nacimiento_raw.strftime('%d-%m-%Y')
+        elif nacimiento_raw:
+            est.nacimiento_fmt = str(nacimiento_raw)
+        else:
+            est.nacimiento_fmt = ''
 
     contexto = {
         'estudiantes': estudiantes,
-        'grado': grado or 'PRIMERO',
-        'seccion': seccion or 'A',
-        'logo_path': logo_path,
+        'grados': grados,
+        'buscar': buscar,
+        'grado': grado,
+        'logo_url': logo_url,
         'anio_escolar': '2025-2026'
     }
 
     if exportar_pdf:
-        template_pdf = (
-            'reportes/matricula_fotografica.html'
-            if os.path.exists(os.path.join(current_app.root_path, 'templates', 'reportes', 'matricula_fotografica.html'))
-            else 'matricula_fotografica.html'
-        )
-        html = render_template(template_pdf, **contexto)
+        static_dir = os.path.join(current_app.root_path, 'static')
+        contexto['logo_path'] = os.path.join(static_dir, 'img', 'logo_mami_luisa.png')
+        for est in estudiantes:
+            if est.foto_url_web.startswith('http'):
+                est.foto_abs = est.foto_url_web
+            else:
+                rel = est.foto_url_web.replace('/static/', '', 1).lstrip('/')
+                est.foto_abs = os.path.join(static_dir, rel)
+
+        html = render_template('matricula_fotografica.html', **contexto)
         result = BytesIO()
         pdf = pisa.pisaDocument(BytesIO(html.encode('UTF-8')), result)
-
         if not pdf.err:
             response = make_response(result.getvalue())
             response.headers['Content-Type'] = 'application/pdf'
-            response.headers['Content-Disposition'] = (
-                f"inline; filename=Matricula_Fotografica_{contexto['grado']}_{contexto['seccion']}.pdf"
-            )
+            response.headers['Content-Disposition'] = 'inline; filename=Matricula_Fotografica.pdf'
             return response
-
         return "Error al generar el PDF", 500
 
     return render_template('matricula_fotografica.html', **contexto)
