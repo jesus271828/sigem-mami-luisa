@@ -1649,6 +1649,28 @@ def matricula_fotografica():
 
     return render_template('matricula_fotografica.html', **contexto)
 
+@app.route('/debug_foto_inscripcion')
+def debug_foto_inscripcion():
+    cols = _columnas_tabla('inscripciones')
+    fila = db.session.execute(text("SELECT * FROM inscripciones LIMIT 1")).mappings().first()
+    if not fila:
+        return {"error": "No hay filas en inscripciones"}
+
+    resumen = {}
+    for k, v in dict(fila).items():
+        if v is None:
+            resumen[k] = None
+        elif isinstance(v, (bytes, bytearray, memoryview)):
+            resumen[k] = f"<bytes len={len(bytes(v))}>"
+        else:
+            s = str(v)
+            resumen[k] = s[:100] + (f"... (len={len(s)})" if len(s) > 100 else "")
+
+    return {
+        "columnas": cols,
+        "primera_fila": resumen
+    }
+
 ##############################################################################
 
 import os
