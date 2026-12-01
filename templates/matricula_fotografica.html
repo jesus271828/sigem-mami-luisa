@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <style>
+        @page {
+            size: letter portrait;
+            margin: 1cm 1.2cm;
+        }
+        body {
+            font-family: Helvetica, Arial, sans-serif;
+            font-size: 10pt;
+            color: #111;
+        }
+        /* Encabezado */
+        .header-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 12px;
+        }
+        .header-table td {
+            vertical-align: middle;
+        }
+        .logo-cell {
+            width: 14%;
+        }
+        .logo-cell img {
+            width: 68px;
+            height: auto;
+        }
+        .school-info {
+            width: 48%;
+            text-align: left;
+            padding-left: 5px;
+        }
+        .school-name {
+            font-size: 11.5pt;
+            font-weight: bold;
+            color: #1b365d;
+            margin: 0;
+        }
+        .school-motto {
+            font-style: italic;
+            font-size: 8.5pt;
+            color: #444;
+            margin: 2px 0;
+        }
+        .school-meta {
+            font-size: 8.5pt;
+            font-weight: bold;
+            margin: 1px 0;
+        }
+        .doc-title-cell {
+            width: 38%;
+            text-align: right;
+        }
+        .doc-title {
+            font-size: 10.5pt;
+            font-weight: bold;
+            color: #1b365d;
+            text-transform: uppercase;
+        }
+        .doc-grade {
+            font-size: 9.5pt;
+            font-weight: bold;
+            margin-top: 2px;
+        }
+        .doc-level {
+            font-size: 8pt;
+            color: #333;
+        }
+
+        /* Tabla de estudiantes */
+        .student-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 6px;
+            page-break-inside: avoid; /* Evita que un estudiante se parta entre dos páginas */
+        }
+        .student-table td {
+            border: 1px solid #333;
+            padding: 4px 8px;
+            vertical-align: middle;
+        }
+        .col-num {
+            width: 8%;
+            text-align: center;
+            font-weight: bold;
+            font-size: 11pt;
+            vertical-align: top !important;
+            padding-top: 8px !important;
+        }
+        .col-photo {
+            width: 22%;
+            text-align: center;
+            padding: 3px !important;
+        }
+        .col-photo img {
+            width: 95px;
+            height: 110px;
+            object-fit: cover;
+        }
+        .col-label {
+            width: 24%;
+            font-size: 9pt;
+            color: #222;
+            background-color: #f9f9f9;
+        }
+        .col-value {
+            width: 46%;
+            font-size: 9.5pt;
+        }
+        .bold-name {
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ENCABEZADO -->
+    <table class="header-table">
+        <tr>
+            <td class="logo-cell">
+                <img src="{{ logo_path }}" alt="Logo">
+            </td>
+            <td class="school-info">
+                <div class="school-name">Centro Educativo Mami Luisa S.R.L</div>
+                <div class="school-motto">"Educando con amor para un mundo mejor"</div>
+                <div class="school-meta">Año Escolar {{ anio_escolar }}</div>
+                <div class="school-meta" style="font-weight: normal;">Jornada Escolar Regular.</div>
+            </td>
+            <td class="doc-title-cell">
+                <div class="doc-title">MATRÍCULA FOTOGRÁFICA</div>
+                <div class="doc-grade">{{ grado }} {{ seccion }}</div>
+                <div class="doc-level">Nivel Primario, Primer Ciclo.</div>
+            </td>
+        </tr>
+    </table>
+
+    <!-- BLOQUES POR ESTUDIANTE -->
+    {% for est in estudiantes %}
+    <table class="student-table">
+        <tr>
+            <td class="col-num" rowspan="4">{{ "%02d" % loop.index }}</td>
+            <td class="col-photo" rowspan="4">
+                <img src="{{ est.foto_abs }}" alt="Foto">
+            </td>
+            <td class="col-label">NOMBRE (S)</td>
+            <td class="col-value bold-name">{{ est.nombres }}</td>
+        </tr>
+        <tr>
+            <td class="col-label">APELLIDO (S)</td>
+            <td class="col-value">{{ est.apellidos }}</td>
+        </tr>
+        <tr>
+            <td class="col-label">NACIMIENTO</td>
+            <td class="col-value">{{ est.fecha_nacimiento.strftime('%d-%m-%Y') if est.fecha_nacimiento else '' }}</td>
+        </tr>
+        <tr>
+            <td class="col-label">ID</td>
+            <td class="col-value">{{ est.id_sigerd or est.id }}</td>
+        </tr>
+    </table>
+    {% endfor %}
+
+</body>
+</html>

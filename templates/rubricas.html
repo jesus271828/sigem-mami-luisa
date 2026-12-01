@@ -449,14 +449,21 @@
   </script>
 
   <script>
-    const ESTUDIANTES_RAW = JSON.parse(
-      document.getElementById("estudiantes-data").textContent || "[]"
-    );
+    const rawEstudiantesEl = document.getElementById("estudiantes-data");
+    let ESTUDIANTES_RAW = [];
+    try {
+      ESTUDIANTES_RAW = JSON.parse((rawEstudiantesEl && rawEstudiantesEl.textContent) || "[]");
+    } catch (err) {
+      ESTUDIANTES_RAW = [];
+    }
+
     const ESTUDIANTES = Array.isArray(ESTUDIANTES_RAW)
       ? ESTUDIANTES_RAW.map((item) => {
           if (typeof item === "string") return item.trim();
           if (item && typeof item === "object") {
-            return String(item.nombre_completo || item.nombre || item.estudiante || Object.values(item)[0] || "").trim();
+            return String(
+              item.nombre_completo || item.nombre || item.estudiante || Object.values(item)[0] || ""
+            ).trim();
           }
           return "";
         }).filter(Boolean)

@@ -1449,7 +1449,58 @@ def buscar_emergencia():
                            total_expedientes=total_expedientes,
                            total_usuarios=total_usuarios)
 
+##############################################################################
 
+import os
+from flask import render_template, request, make_response, current_app
+from xhtml2pdf import pisa
+from io import BytesIO
+
+@app.route('/matricula-fotografica')
+def matricula_fotografica():
+    grado = request.args.get('grado', 'PRIMERO')
+    seccion = request.args.get('seccion', 'A')
+    
+    # Ajusta esta consulta a tu modelo SQLAlchemy (ej. Estudiante)
+    estudiantes = Estudiante.query.filter_by(
+        grado=grado, 
+        seccion=seccion, 
+        activo=True
+    ).order_by(Estudiante.apellidos.asc()).all()
+
+    # Ruta absoluta para que xhtml2pdf encuentre el logo y las fotos
+    static_dir = os.path.join(current_app.root_path, 'static')
+    logo_path = os.path.join(static_dir, 'img', 'logo_mami_luisa.png')
+
+    for est in estudiantes:
+        # Asumiendo que est.foto guarda algo como 'uploads/fotos/juan.jpg'
+        if est.foto:
+            est.foto_abs = os.path.join(static_dir, est.foto)
+        else:
+            est.foto_abs = os.path.join(static_dir, 'img', 'default_student.png')
+
+    html = render_template(
+        'reportes/matricula_fotografica.html',
+        estudiantes=estudiantes,
+        grado=grado,
+        seccion=seccion,
+        logo_path=logo_path,
+        anio_escolar="2025-2026"
+    )
+
+    # Generar PDF con xhtml2pdf
+    result = BytesIO()
+    pdf = pisa.pisaDocument(BytesIO(html.encode("UTF-8")), result)
+    
+    if not pdf.err:
+        response = make_response(result.getvalue())
+        response.headers['Content-Type'] = 'application/pdf'
+        response.headers['Content-Disposition'] = f'inline; filename=Matricula_Fotografica_{grado}_{seccion}.pdf'
+        return response
+    
+    return "Error al generar el PDF", 500
+
+##############################################################################
 
 import os
 from pathlib import Path
