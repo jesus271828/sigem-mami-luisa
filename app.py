@@ -1459,49 +1459,74 @@ from xhtml2pdf import pisa
 
 @app.route('/matricula_fotografica')
 def matricula_fotografica():
-    grado = request.args.get('grado', 'PRIMERO')
-    seccion = request.args.get('seccion', 'A')
+    grado = request.args.get('grado', '').strip()
+    seccion = request.args.get('seccion', '').strip()
     exportar_pdf = request.args.get('pdf', '0') == '1'
 
-    # Ajusta esta consulta a tu modelo SQLAlchemy (ej. Estudiante)
-    estudiantes = Estudiante.query.filter_by(
-        grado=grado,
-        seccion=seccion,
-        activo=True
-    ).order_by(Estudiante.apellidos.asc()).all()
+    query = Estudiante.query
+
+    # Aplica filtros solo si el modelo Estudiante tiene esas columnas y se envió el parámetro
+    if grado and hasattr(Estudiante, 'grado'):
+        query = query.filter(Estudiante.grado == grado)
+
+    if seccion and hasattr(Estudiante, 'seccion'):
+        query = query.filter(Estudiante.seccion == seccion)
+
+    if hasattr(Estudiante, 'activo'):
+        query = query.filter(Estudiante.activo.is_(True))
+
+    # Ordena de forma segura según las columnas disponibles en Estudiante
+    if hasattr(Estudiante, 'apellidos'):
+        query = query.order_by(Estudiante.apellidos.asc())
+    elif hasattr(Estudiante, 'apellido'):
+        query = query.order_by(Estudiante.apellido.asc())
+
+    estudiantes = query.all()
 
     static_dir = os.path.join(current_app.root_path, 'static')
     logo_path = os.path.join(static_dir, 'img', 'logo_mami_luisa.png')
     default_foto = os.path.join(static_dir, 'img', 'default_student.png')
 
     for est in estudiantes:
-        if est.foto:
-            est.foto_abs = os.path.join(static_dir, est.foto)
+        foto_rel = getattr(est, 'foto', None) or getattr(est, 'foto_url', None)
+        if foto_rel:
+            # Evita duplicar 'static/' si el campo ya lo incluye
+            foto_limpia = foto_rel.lstrip('/')
+            if foto_limpia.startswith('static/'):
+                est.foto_abs = os.path.join(current_app.root_path, foto_limpia)
+            else:
+                est.foto_abs = os.path.join(static_dir, foto_limpia)
         else:
             est.foto_abs = default_foto
 
     contexto = {
         'estudiantes': estudiantes,
-        'grado': grado,
-        'seccion': seccion,
+        'grado': grado or 'PRIMERO',
+        'seccion': seccion or 'A',
         'logo_path': logo_path,
         'anio_escolar': '2025-2026'
     }
 
     if exportar_pdf:
-        html = render_template('reportes/matricula_fotografica.html', **contexto)
+        template_pdf = (
+            'reportes/matricula_fotografica.html'
+            if os.path.exists(os.path.join(current_app.root_path, 'templates', 'reportes', 'matricula_fotografica.html'))
+            else 'matricula_fotografica.html'
+        )
+        html = render_template(template_pdf, **contexto)
         result = BytesIO()
         pdf = pisa.pisaDocument(BytesIO(html.encode('UTF-8')), result)
 
         if not pdf.err:
             response = make_response(result.getvalue())
             response.headers['Content-Type'] = 'application/pdf'
-            response.headers['Content-Disposition'] = f'inline; filename=Matricula_Fotografica_{grado}_{seccion}.pdf'
+            response.headers['Content-Disposition'] = (
+                f"inline; filename=Matricula_Fotografica_{contexto['grado']}_{contexto['seccion']}.pdf"
+            )
             return response
 
         return "Error al generar el PDF", 500
 
-    # Vista HTML normal (si tu archivo está directo en templates/, usa 'matricula_fotografica.html')
     return render_template('matricula_fotografica.html', **contexto)
 
 ##############################################################################
