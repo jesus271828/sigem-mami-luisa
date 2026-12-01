@@ -1453,9 +1453,114 @@ def buscar_emergencia():
 
 import os
 from io import BytesIO
-from flask import render_template, request, make_response, current_app, url_for
+from datetime import datetime
+from flask import render_template, request, make_response, current_app, url_for, text
 from sqlalchemy import or_
 from xhtml2pdf import pisa
+
+
+def _formatear_fecha_nac(valor):
+    if not valor:
+        return ''
+    if hasattr(valor, 'strftime'):
+        return valor.strftime('%d-%m-%Y')
+    texto = str(valor).strip()
+    for fmt in ('%Y-%m-%d', '%d-%m-%Y', '%d/%m/%Y', '%Y/%m/%d'):
+        try:
+            return datetime.strptime(texto[:10], fmt).strftime('%d-%m-%Y')
+        except ValueError:
+            continue
+    return texto
+
+
+def _resolver_url_imagen(valor_raw, static_dir, default_url, carpetas_candidatas):
+    if not valor_raw:
+        return default_url
+    valor_str = str(valor_raw).strip()
+    if not valor_str:
+        return default_url
+    if valor_str.startswith(('http://', 'https://', 'data:image/')):
+        return valor_str
+
+    limpia = valor_str.lstrip('/').replace('\\', '/')
+    if limpia.startswith('static/'):
+        limpia = limpia[len('static/'):]
+
+    if os.path.isfile(os.path.join(static_dir, limpia)):
+        return url_for('static', filename=limpia)
+
+    nombre_archivo = os.path.basename(limpia)
+    for carpeta in carpetas_candidatas:
+        candidata_rel = f"{carpeta.strip('/')}/{nombre_archivo}"
+        if os.path.isfile(os.path.join(static_dir, candidata_rel)):
+            return url_for('static', filename=candidata_rel)
+
+    return url_for('static', filename=limpia)
+
+
+def _resolver_logo(static_dir):
+    for rel in (
+        'img/logo_mami_luisa.png',
+        'img/logo_mami_luisa.jpg',
+        'img/logo.png',
+        'img/logo.jpg',
+        'logo_mami_luisa.png',
+        'logo.png',
+    ):
+        if os.path.isfile(os.path.join(static_dir, rel)):
+            return url_for('static', filename=rel)
+    return url_for('static', filename='img/logo_mami_luisa.png')
+
+
+def _obtener_registros_inscripcion(buscar, grado):
+    modelo_insc = globals().get('Inscripcion')
+    if modelo_insc is not None and hasattr(modelo_insc, 'query'):
+        query = modelo_insc.query
+        if grado and hasattr(modelo_insc, 'grado'):
+            query = query.filter(modelo_insc.grado == grado)
+        if buscar:
+            condiciones = []
+            for campo in ('nombres', 'nombre', 'apellidos', 'apellido', 'id_estudiante', 'matricula', 'codigo'):
+                if hasattr(modelo_insc, campo):
+                    condiciones.append(getattr(modelo_insc, campo).cast(str).ilike(f"%{buscar}%"))
+            if buscar.isdigit() and hasattr(modelo_insc, 'id_estudiante'):
+                condiciones.append(modelo_insc.id_estudiante == int(buscar))
+            if condiciones:
+                query = query.filter(or_(*condiciones))
+        if hasattr(modelo_insc, 'apellidos'):
+            query = query.order_by(modelo_insc.apellidos.asc())
+        elif hasattr(modelo_insc, 'apellido'):
+            query = query.order_by(modelo_insc.apellido.asc())
+        filas = query.all()
+        registros = [{col.name: getattr(f, col.name) for col in f.__table__.columns} for f in filas]
+    else:
+        # Consulta directa a la tabla 'inscripcion' si no hay clase Inscripcion
+        sql = "SELECT * FROM inscripcion WHERE 1=1"
+        params = {}
+        if grado:
+            sql += " AND grado = :grado"
+            params['grado'] = grado
+        if buscar:
+            sql += (
+                " AND (CAST(id_estudiante AS TEXT) LIKE :q"
+                " OR LOWER(COALESCE(nombres, nombre, '')) LIKE LOWER(:q)"
+                " OR LOWER(COALESCE(apellidos, apellido, '')) LIKE LOWER(:q))"
+            )
+            params['q'] = f"%{buscar}%"
+        sql += " ORDER BY COALESCE(apellidos, apellido, '') ASC"
+        filas = db.session.execute(text(sql), params).mappings().all()
+        registros = [dict(r) for r in filas]
+
+    # Normaliza campos clave para la plantilla
+    normalizados = []
+    for r in registros:
+        item = dict(r)
+        item['nombre_mostrar'] = item.get('nombres') or item.get('nombre') or ''
+        item['apellido_mostrar'] = item.get('apellidos') or item.get('apellido') or ''
+        item['nacimiento_fmt'] = _formatear_fecha_nac(item.get('fecha_nacimiento'))
+        item['id_mostrar'] = item.get('id_estudiante') or ''
+        normalizados.append(item)
+    return normalizados
 
 
 @app.route('/matricula_fotografica')
@@ -1464,74 +1569,26 @@ def matricula_fotografica():
     grado = request.args.get('grado', '').strip()
     exportar_pdf = request.args.get('pdf', '0') == '1'
 
-    query = Estudiante.query
+    estudiantes = _obtener_registros_inscripcion(buscar, grado)
 
-    if grado and hasattr(Estudiante, 'grado'):
-        query = query.filter(Estudiante.grado == grado)
-
-    if hasattr(Estudiante, 'activo'):
-        query = query.filter(Estudiante.activo.is_(True))
-
-    # Buscador por nombre, apellido o ID / matrícula
-    if buscar:
-        condiciones = []
-        for campo in ('nombres', 'nombre', 'apellidos', 'apellido', 'matricula', 'codigo', 'id_sigerd'):
-            if hasattr(Estudiante, campo):
-                condiciones.append(getattr(Estudiante, campo).ilike(f"%{buscar}%"))
-        if buscar.isdigit():
-            condiciones.append(Estudiante.id == int(buscar))
-        if condiciones:
-            query = query.filter(or_(*condiciones))
-
-    if hasattr(Estudiante, 'apellidos'):
-        query = query.order_by(Estudiante.apellidos.asc())
-    elif hasattr(Estudiante, 'apellido'):
-        query = query.order_by(Estudiante.apellido.asc())
-    else:
-        query = query.order_by(Estudiante.id.asc())
-
-    estudiantes = query.all()
-
-    # Lista de grados disponibles para el filtro desplegable
+    # Lista de grados desde la tabla inscripcion
     grados = []
-    if hasattr(Estudiante, 'grado'):
-        filas_grado = Estudiante.query.with_entities(Estudiante.grado).distinct().all()
-        grados = [g[0] for g in filas_grado if g[0]]
+    try:
+        filas_g = db.session.execute(
+            text("SELECT DISTINCT grado FROM inscripcion WHERE grado IS NOT NULL AND grado != '' ORDER BY grado ASC")
+        ).fetchall()
+        grados = [g[0] for g in filas_g]
+    except Exception:
+        grados = []
 
-    logo_url = url_for('static', filename='img/logo_mami_luisa.png')
+    static_dir = os.path.join(current_app.root_path, 'static')
+    logo_url = _resolver_logo(static_dir)
     default_foto_url = url_for('static', filename='img/default_student.png')
+    carpetas_fotos = ['uploads', 'uploads/fotos', 'uploads/estudiantes', 'uploads/inscripciones', 'fotos', 'img']
 
     for est in estudiantes:
-        foto_raw = (
-            getattr(est, 'foto', None)
-            or getattr(est, 'foto_url', None)
-            or getattr(est, 'imagen', None)
-            or getattr(est, 'photo', None)
-        )
-        if foto_raw:
-            foto_str = str(foto_raw).strip()
-            if foto_str.startswith('http://') or foto_str.startswith('https://'):
-                est.foto_url_web = foto_str
-            else:
-                limpia = foto_str.lstrip('/')
-                if limpia.startswith('static/'):
-                    limpia = limpia[len('static/'):]
-                est.foto_url_web = url_for('static', filename=limpia)
-        else:
-            est.foto_url_web = default_foto_url
-
-        # Normaliza la fecha de nacimiento según el nombre de columna que tenga tu modelo
-        nacimiento_raw = (
-            getattr(est, 'fecha_nacimiento', None)
-            or getattr(est, 'nacimiento', None)
-            or getattr(est, 'fecha_nac', None)
-        )
-        if nacimiento_raw and hasattr(nacimiento_raw, 'strftime'):
-            est.nacimiento_fmt = nacimiento_raw.strftime('%d-%m-%Y')
-        elif nacimiento_raw:
-            est.nacimiento_fmt = str(nacimiento_raw)
-        else:
-            est.nacimiento_fmt = ''
+        foto_raw = est.get('foto') or est.get('foto_url') or est.get('imagen') or est.get('photo')
+        est['foto_url_web'] = _resolver_url_imagen(foto_raw, static_dir, default_foto_url, carpetas_fotos)
 
     contexto = {
         'estudiantes': estudiantes,
@@ -1543,14 +1600,14 @@ def matricula_fotografica():
     }
 
     if exportar_pdf:
-        static_dir = os.path.join(current_app.root_path, 'static')
         contexto['logo_path'] = os.path.join(static_dir, 'img', 'logo_mami_luisa.png')
         for est in estudiantes:
-            if est.foto_url_web.startswith('http'):
-                est.foto_abs = est.foto_url_web
+            url_w = est['foto_url_web']
+            if url_w.startswith(('http://', 'https://', 'data:image/')):
+                est['foto_abs'] = url_w
             else:
-                rel = est.foto_url_web.replace('/static/', '', 1).lstrip('/')
-                est.foto_abs = os.path.join(static_dir, rel)
+                rel = url_w.replace('/static/', '', 1).lstrip('/')
+                est['foto_abs'] = os.path.join(static_dir, rel)
 
         html = render_template('matricula_fotografica.html', **contexto)
         result = BytesIO()

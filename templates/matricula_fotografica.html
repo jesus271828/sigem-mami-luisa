@@ -12,8 +12,6 @@
             font-family: Helvetica, Arial, sans-serif;
             color: #111;
         }
-
-        /* Hoja tipo carta en pantalla */
         .sheet-container {
             background: #ffffff;
             max-width: 850px;
@@ -22,8 +20,6 @@
             box-shadow: 0 4px 18px rgba(0, 0, 0, 0.08);
             border-radius: 6px;
         }
-
-        /* Encabezado Institucional */
         .header-table {
             width: 100%;
             border-collapse: collapse;
@@ -80,8 +76,6 @@
             font-size: 8.5pt;
             color: #333;
         }
-
-        /* Tabla por cada estudiante */
         .student-table {
             width: 100%;
             border-collapse: collapse;
@@ -128,8 +122,6 @@
         .bold-name {
             font-weight: bold;
         }
-
-        /* Configuración exacta para impresión */
         @media print {
             @page {
                 size: letter portrait;
@@ -155,12 +147,11 @@
 </head>
 <body>
 
-    <!-- BARRA DE BÚSQUEDA Y ACCIONES (OCULTA AL IMPRIMIR) -->
     <div class="container mt-3 no-print" style="max-width: 850px;">
         <div class="card p-3 shadow-sm border-0" style="border-radius: 12px;">
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <h6 class="mb-0 fw-bold text-primary">
-                    <i class="fas fa-images me-2"></i>Matrícula Fotográfica ({{ estudiantes|length }} estudiantes)
+                    <i class="fas fa-images me-2"></i>Matrícula Fotográfica ({{ estudiantes|length }} inscritos)
                 </h6>
                 <a href="/menu_buscar" class="btn btn-sm btn-outline-secondary">
                     <i class="fas fa-arrow-left me-1"></i> Volver a Búsqueda
@@ -170,7 +161,7 @@
             <form method="GET" action="{{ url_for('matricula_fotografica') }}" class="row g-2 align-items-center">
                 <div class="col-md-5">
                     <input type="text" name="q" value="{{ buscar or '' }}" class="form-control"
-                           placeholder="Buscar por nombre, apellido o ID...">
+                           placeholder="Buscar por nombre, apellido o ID estudiante...">
                 </div>
 
                 {% if grados %}
@@ -188,7 +179,7 @@
                     <button type="submit" class="btn btn-primary">
                         <i class="fas fa-search"></i> Buscar
                     </button>
-                    <a href="{{ url_for('matricula_fotografica') }}" class="btn btn-outline-secondary" title="Limpiar filtros">
+                    <a href="{{ url_for('matricula_fotografica') }}" class="btn btn-outline-secondary">
                         Limpiar
                     </a>
                     <button type="button" onclick="window.print()" class="btn btn-success ms-auto">
@@ -199,13 +190,11 @@
         </div>
     </div>
 
-    <!-- DOCUMENTO IMPRIMIBLE -->
     <div class="sheet-container">
-        <!-- ENCABEZADO -->
         <table class="header-table">
             <tr>
                 <td class="logo-cell">
-                    <img src="{{ logo_url or url_for('static', filename='img/logo_mami_luisa.png') }}"
+                    <img src="{{ logo_url }}"
                          alt="Logo"
                          onerror="this.style.display='none'">
                 </td>
@@ -223,7 +212,6 @@
             </tr>
         </table>
 
-        <!-- FICHAS DE ESTUDIANTES -->
         {% if estudiantes %}
             {% for est in estudiantes %}
             <table class="student-table">
@@ -231,31 +219,29 @@
                     <td class="col-num" rowspan="4">{{ "%02d" % loop.index }}</td>
                     <td class="col-photo" rowspan="4">
                         <img src="{{ est.foto_url_web }}"
-                             alt="Foto de {{ est.nombres or est.nombre }}"
+                             alt="Foto de {{ est.nombre_mostrar }}"
                              onerror="this.onerror=null; this.src='https://via.placeholder.com/100x115?text=Sin+Foto';">
                     </td>
                     <td class="col-label">NOMBRE (S)</td>
-                    <td class="col-value bold-name">{{ est.nombres or est.nombre or '' }}</td>
+                    <td class="col-value bold-name">{{ est.nombre_mostrar }}</td>
                 </tr>
                 <tr>
                     <td class="col-label">APELLIDO (S)</td>
-                    <td class="col-value">{{ est.apellidos or est.apellido or '' }}</td>
+                    <td class="col-value">{{ est.apellido_mostrar }}</td>
                 </tr>
                 <tr>
                     <td class="col-label">NACIMIENTO</td>
-                    <td class="col-value">
-                        {{ est.nacimiento_fmt or (est.fecha_nacimiento.strftime('%d-%m-%Y') if est.fecha_nacimiento else '') }}
-                    </td>
+                    <td class="col-value">{{ est.nacimiento_fmt }}</td>
                 </tr>
                 <tr>
                     <td class="col-label">ID</td>
-                    <td class="col-value">{{ est.id_sigerd or est.matricula or est.id }}</td>
+                    <td class="col-value">{{ est.id_mostrar }}</td>
                 </tr>
             </table>
             {% endfor %}
         {% else %}
             <div class="alert alert-warning text-center my-4">
-                No se encontraron estudiantes con ese criterio de búsqueda.
+                No se encontraron registros en inscripción con ese criterio de búsqueda.
             </div>
         {% endif %}
     </div>
