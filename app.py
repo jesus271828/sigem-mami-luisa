@@ -1451,6 +1451,16 @@ def buscar_emergencia():
 
 ##############################################################################
 
+@app.route('/matricula_fotografica')
+def matricula_fotografica():
+    # Aquí traes los estudiantes desde tu BD (ej. SQLAlchemy / SQLite / PostgreSQL)
+    # estudiantes = Estudiante.query.order_by(Estudiante.apellidos.asc()).all()
+    
+    return render_template(
+        'matricula_fotografica.html',  # Ajusta la carpeta si está en subcarpeta, ej: 'reportes/matricula_fotografica.html'
+        estudiantes=estudiantes
+    )
+
 import os
 from flask import render_template, request, make_response, current_app
 from xhtml2pdf import pisa
