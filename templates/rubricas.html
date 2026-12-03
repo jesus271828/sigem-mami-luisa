@@ -550,17 +550,26 @@
         .replace(/>/g, ">");
     }
 
-    function cargarDatosMateria(materia) {
-      const guardado = localStorage.getItem(claveStorage(materia));
-      if (guardado) {
-        return JSON.parse(guardado);
-      }
+    function datosInicialesMateria(materia) {
       return COMPETENCIAS_BASE.map((comp) => ({
         id: comp.id,
         areaTexto: `ÁREA: ${materia.toUpperCase()}`,
         competencia: comp.competencia,
         indicadores: crearIndicadoresVacios(10)
       }));
+    }
+
+    function cargarDatosMateria(materia) {
+      const guardado = localStorage.getItem(claveStorage(materia));
+      if (guardado) {
+        try {
+          const parsed = JSON.parse(guardado);
+          if (Array.isArray(parsed) && parsed.length) return parsed;
+        } catch (err) {
+          console.warn("Datos guardados corruptos en localStorage, cargando base:", err);
+        }
+      }
+      return datosInicialesMateria(materia);
     }
 
     let datosActuales = [];
