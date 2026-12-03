@@ -3013,6 +3013,32 @@ def _buscar_estudiantes_de_curso(cur, curso):
 
 #########################################################
 
+from flask import request, session, redirect, url_for, render_template, flash
+
+COLORES_MATERIAS = {
+    "MATEMÁTICA": ("#C8B6FF", "#7B2CBF"),
+    "MATEMATICA": ("#C8B6FF", "#7B2CBF"),
+    "LENGUA ESPAÑOLA": ("#BDE0FE", "#0077B6"),
+    "CIENCIAS DE LA NATURALEZA": ("#B7E4C7", "#2D6A4F"),
+    "CIENCIAS SOCIALES": ("#FFD6A5", "#E85D04"),
+    "INGLÉS": ("#FFCFD2", "#C9184A"),
+    "EDUCACIÓN ARTÍSTICA": ("#FDE4CF", "#D97706"),
+    "EDUCACIÓN FÍSICA": ("#9BF6FF", "#0096C7"),
+    "FORMACIÓN INTEGRAL HUMANA": ("#E2ECE9", "#495057"),
+}
+
+COMPETENCIAS_RÚBRICA = [
+    ("C1", "C1 - COMUNICATIVA"),
+    ("C2", "C2 - Pensamiento Lógico Creativo y Crítico; Resolución de Problemas; Científica y Tecnológica"),
+    ("C3", "C3 - Ética y Ciudadana; Desarrollo Personal y Espiritual; Ambiental y de la Salud"),
+]
+
+
+def _obtener_colores_materia(materia_sel):
+    clave = (materia_sel or "").strip().upper()
+    return COLORES_MATERIAS.get(clave, ("#C8B6FF", "#7B2CBF"))
+
+
 def _extraer_nombre_estudiante(fila):
     """Normaliza una fila (dict, Row o tuple) a un nombre de estudiante limpio."""
     if isinstance(fila, str):
@@ -3022,6 +3048,7 @@ def _extraer_nombre_estudiante(fila):
         for clave in (
             "nombre_completo",
             "nombre",
+            "nombres",
             "estudiante",
             "alumno",
             "fullname",
@@ -3029,9 +3056,9 @@ def _extraer_nombre_estudiante(fila):
         ):
             val = fila.get(clave)
             if isinstance(val, str) and val.strip():
-                # Si existen 'nombre' y 'apellido' por separado, combínalos si aplica
-                if clave == "nombre" and fila.get("apellido"):
-                    return f"{val.strip()} {str(fila.get('apellido')).strip()}".strip()
+                apellido = fila.get("apellido") or fila.get("apellidos")
+                if clave in ("nombre", "nombres") and apellido:
+                    return f"{val.strip()} {str(apellido).strip()}".strip()
                 return val.strip()
         for val in fila.values():
             if isinstance(val, str) and val.strip():
@@ -3039,7 +3066,6 @@ def _extraer_nombre_estudiante(fila):
         return ""
 
     if isinstance(fila, (tuple, list)):
-        # Busca el primer elemento string no vacío (evitando IDs numéricos o estados cortos)
         strings = [str(x).strip() for x in fila if isinstance(x, str) and x.strip()]
         for s in strings:
             if len(s) > 1 and s.lower() not in {"activo", "inactivo", "masculino", "femenino", "m", "f"}:
@@ -3050,7 +3076,7 @@ def _extraer_nombre_estudiante(fila):
 
 
 def _normalizar_lista_estudiantes(filas):
-    """Convierte filas de BD a una lista ordenada/limpia de nombres sin vacíos ni duplicados."""
+    """Convierte filas de BD a una lista limpia de nombres sin vacíos ni duplicados."""
     resultado = []
     vistos = set()
     for fila in filas or []:
@@ -3063,9 +3089,81 @@ def _normalizar_lista_estudiantes(filas):
     return resultado
 
 
-def _obtener_estudiantes_seguro(cur, conn, curso_usuario=None, curso_param=None):
-    """Intenta obtener estudiantes por curso y, si no hay coincidencia, recupera los disponibles."""
-    curso_objetivo = _curso_limpio(curso_param) or _curso_limpio(curso_usuario)
+def _obtener_todos_los_cursos(cur, conn):
+    """Obtiene los cursos/grados distintos registrados en la base de datos."""
+    cursos = []
+    consultas = [
+        "SELECT DISTINCT grado FROM estudiantes WHERE grado IS NOT NULL AND grado <> '' ORDER BY grado ASC",
+        "SELECT DISTINCT grado_asignado FROM usuario WHERE grado_asignado IS NOT NULL AND grado_asignado <> '' ORDER BY grado_asignado ASC",
+    ]
+    for sql in consultas:
+        try:
+            cur.execute(sql)
+            for fila in cur.fetchall():
+                val = _curso_limpio(fila[0] if isinstance(fila, (tuple, list)) else fila.get("grado") or fila.get("grado_asignado"))
+                if val and val not in cursos:
+                    cursos.append(val)
+        except Exception as e:
+            print("Aviso consultando cursos:", e)
+            conn.rollback()
+    return cursos
+
+
+def _obtener_cursos_de_area(cur, conn, usuario_id):
+    """Obtiene los cursos asignados a un docente de área si existe la tabla."""
+    if not usuario_id:
+        return []
+    try:
+        cur.execute(
+            "SELECT grado FROM usuario_grados_area WHERE usuario_id = %s ORDER BY grado ASC",
+            (usuario_id,),
+        )
+        filas = cur.fetchall()
+        cursos = []
+        for fila in filas:
+            val = _curso_limpio(fila[0] if isinstance(fila, (tuple, list)) else fila.get("grado"))
+            if val and val not in cursos:
+                cursos.append(val)
+        return cursos
+    except Exception:
+        conn.rollback()
+        return []
+
+
+def _resolver_acceso_cursos(cur, conn, rol, curso_usuario, curso_param):
+    """
+    Devuelve (curso_activo, cursos_disponibles, puede_seleccionar_curso).
+    - docente (titular): solo su curso asignado, no puede ver otros.
+    - area: puede elegir entre los cursos de su área.
+    - oficina / admin: puede elegir cualquier curso.
+    """
+    rol_limpio = (rol or "").strip().lower()
+    usuario_id = session.get("usuario_id")
+
+    if rol_limpio in ("oficina", "admin"):
+        disponibles = _obtener_todos_los_cursos(cur, conn)
+        if curso_usuario and curso_usuario not in disponibles:
+            disponibles.insert(0, curso_usuario)
+        activo = curso_param if (curso_param and curso_param in disponibles) else (curso_usuario or (disponibles[0] if disponibles else ""))
+        return activo, disponibles, True
+
+    if rol_limpio == "area":
+        disponibles = _obtener_cursos_de_area(cur, conn, usuario_id)
+        if not disponibles:
+            disponibles = _obtener_todos_los_cursos(cur, conn)
+        if curso_usuario and curso_usuario not in disponibles:
+            disponibles.insert(0, curso_usuario)
+        activo = curso_param if (curso_param and curso_param in disponibles) else (curso_usuario or (disponibles[0] if disponibles else ""))
+        return activo, disponibles, True
+
+    # Rol 'docente' (titular): restringido estrictamente a su curso asignado
+    fijo = curso_usuario or ""
+    return fijo, ([fijo] if fijo else []), False
+
+
+def _obtener_estudiantes_seguro(cur, conn, curso_activo=None):
+    """Obtiene los estudiantes del curso activo (y respalda si no hay coincidencias)."""
+    curso_objetivo = _curso_limpio(curso_activo)
 
     if curso_objetivo:
         try:
@@ -3077,7 +3175,6 @@ def _obtener_estudiantes_seguro(cur, conn, curso_usuario=None, curso_param=None)
             print("Aviso en _buscar_estudiantes_de_curso:", e_curso)
             conn.rollback()
 
-    # Respaldo: cargar estudiantes registrados si el filtro por curso no devolvió resultados
     for consulta in (
         "SELECT * FROM estudiantes ORDER BY id ASC",
         "SELECT * FROM estudiantes ORDER BY 1 ASC",
@@ -3101,11 +3198,17 @@ def vista_rubricas():
     rol = (session.get("rol") or "").strip().lower()
     materia_sel = (request.args.get("materia") or "MATEMÁTICA").strip()
     competencia_sel = (request.args.get("competencia") or "C1").strip()
+    color_materia, borde_materia = _obtener_colores_materia(materia_sel)
 
     estudiantes = []
+    bloques_estudiantes = [[]]
     curso_usuario = _curso_limpio(session.get("curso_asignado"))
     curso_param = _curso_limpio(request.args.get("curso"))
+    curso_activo = curso_usuario or ""
+    cursos_disponibles = []
+    puede_seleccionar_curso = False
     indicadores = []
+    competencias_rubricas = []
 
     conn = None
     try:
@@ -3119,15 +3222,18 @@ def vista_rubricas():
                 print("Aviso en _obtener_curso_del_usuario:", e_cur_usr)
                 conn.rollback()
 
-            if curso_param:
-                curso_usuario = curso_param
-
-            estudiantes = _obtener_estudiantes_seguro(
+            curso_activo, cursos_disponibles, puede_seleccionar_curso = _resolver_acceso_cursos(
                 cur=cur,
                 conn=conn,
+                rol=rol,
                 curso_usuario=curso_usuario,
                 curso_param=curso_param,
             )
+
+            estudiantes = _obtener_estudiantes_seguro(cur=cur, conn=conn, curso_activo=curso_activo)
+            bloques_estudiantes = [
+                estudiantes[i:i + 12] for i in range(0, len(estudiantes), 12)
+            ] or [[]]
 
             try:
                 cur.execute(
@@ -3143,6 +3249,28 @@ def vista_rubricas():
             except Exception as e_ind:
                 print("Aviso al consultar rubricas_indicadores:", e_ind)
                 conn.rollback()
+
+            for cod_comp, titulo_comp in COMPETENCIAS_RÚBRICA:
+                try:
+                    cur.execute(
+                        """
+                        SELECT id, indicador, valor
+                        FROM rubricas_indicadores
+                        WHERE materia = %s AND competencia = %s
+                        ORDER BY id ASC
+                        """,
+                        (materia_sel, cod_comp),
+                    )
+                    inds_comp = cur.fetchall()
+                except Exception:
+                    conn.rollback()
+                    inds_comp = []
+
+                competencias_rubricas.append({
+                    "codigo": cod_comp,
+                    "titulo": titulo_comp,
+                    "indicadores": inds_comp,
+                })
     except Exception as e_conn:
         print("Error en vista_rubricas:", e_conn)
     finally:
@@ -3155,14 +3283,84 @@ def vista_rubricas():
     return render_template(
         "rubricas.html",
         rol=rol,
-        curso_activo=curso_usuario or "",
-        cursos_disponibles=[curso_usuario] if curso_usuario else [],
+        curso_activo=curso_activo,
+        cursos_disponibles=cursos_disponibles,
+        puede_seleccionar_curso=puede_seleccionar_curso,
         materia_sel=materia_sel,
         competencia_sel=competencia_sel,
+        color_materia=color_materia,
+        borde_materia=borde_materia,
         estudiantes=estudiantes,
+        bloques_estudiantes=bloques_estudiantes,
         indicadores=indicadores,
+        competencias_rubricas=competencias_rubricas,
         sin_estudiantes=len(estudiantes) == 0,
     )
+
+
+@app.route("/rubricas/guardar", methods=["POST"])
+def guardar_rubricas():
+    if not any(k in session and session.get(k) for k in ("usuario", "nombre_completo", "usuario_id")):
+        return redirect(url_for("login"))
+
+    rol = (session.get("rol") or "").strip().lower()
+    materia_sel = (request.form.get("materia") or "MATEMÁTICA").strip()
+    competencia_sel = (request.form.get("competencia") or "C1").strip()
+    curso_usuario = _curso_limpio(session.get("curso_asignado"))
+    curso_form = _curso_limpio(request.form.get("curso"))
+
+    conn = None
+    try:
+        conn = get_db_connection()
+        with conn.cursor() as cur:
+            try:
+                curso_bd = _curso_limpio(_obtener_curso_del_usuario(cur))
+                if curso_bd:
+                    curso_usuario = curso_bd
+            except Exception:
+                conn.rollback()
+
+            curso_activo, _, _ = _resolver_acceso_cursos(
+                cur=cur,
+                conn=conn,
+                rol=rol,
+                curso_usuario=curso_usuario,
+                curso_param=curso_form,
+            )
+
+            # Guardar indicadores editados por el docente
+            for clave, valor in request.form.items():
+                if clave.startswith("ind_texto_"):
+                    ind_id = clave.replace("ind_texto_", "").strip()
+                    val_input = request.form.get(f"ind_valor_{ind_id}", "10").strip()
+                    try:
+                        val_num = max(0, int(val_input))
+                    except ValueError:
+                        val_num = 10
+                    cur.execute(
+                        """
+                        UPDATE rubricas_indicadores
+                        SET indicador = %s, valor = %s
+                        WHERE id = %s
+                        """,
+                        (valor.strip(), val_num, ind_id),
+                    )
+
+            conn.commit()
+            flash("Rúbricas e indicadores guardados correctamente.", "success")
+    except Exception as e:
+        print("Error al guardar rúbricas:", e)
+        if conn is not None:
+            conn.rollback()
+        flash("Ocurrió un error al guardar las rúbricas.", "danger")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    return redirect(url_for("vista_rubricas", curso=curso_activo, materia=materia_sel, competencia=competencia_sel))
 
 ########################################################################
 # 1. RUTA PARA EL MENÚ DE OPCIONES DE PLANIFICACIÓN
