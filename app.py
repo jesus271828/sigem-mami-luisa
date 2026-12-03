@@ -3040,6 +3040,15 @@ def _obtener_cursor(conn):
     return conn
 
 
+def _rollback_seguro(conn, cur=None):
+    for obj in (cur, conn):
+        if obj is not None and hasattr(obj, "rollback") and callable(obj.rollback):
+            try:
+                obj.rollback()
+            except Exception:
+                pass
+
+
 def _obtener_colores_materia(materia_sel):
     clave = (materia_sel or "").strip().upper()
     return COLORES_MATERIAS.get(clave, ("#C8B6FF", "#7B2CBF"))
@@ -3095,24 +3104,18 @@ def _normalizar_lista_estudiantes(filas):
 
 def _obtener_todos_los_cursos(cur, conn):
     cursos = []
-    consultas = [
-        "SELECT DISTINCT grado FROM estudiantes WHERE grado IS NOT NULL AND grado <> '' ORDER BY grado ASC",
-        "SELECT DISTINCT grado_asignado FROM usuario WHERE grado_asignado IS NOT NULL AND grado_asignado <> '' ORDER BY grado_asignado ASC",
-    ]
-    for sql in consultas:
-        try:
-            cur.execute(sql)
-            for fila in cur.fetchall():
-                raw = fila[0] if isinstance(fila, (tuple, list)) else (fila.get("grado") or fila.get("grado_asignado"))
-                val = _curso_limpio(raw)
-                if val and val not in cursos:
-                    cursos.append(val)
-        except Exception as e:
-            print("Aviso consultando cursos:", e)
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+    try:
+        cur.execute(
+            "SELECT DISTINCT grado FROM estudiantes WHERE grado IS NOT NULL AND TRIM(grado) <> '' ORDER BY grado ASC"
+        )
+        for fila in cur.fetchall():
+            raw = fila[0] if isinstance(fila, (tuple, list)) else fila.get("grado")
+            val = _curso_limpio(raw)
+            if val and val not in cursos:
+                cursos.append(val)
+    except Exception as e:
+        print("Aviso consultando cursos:", e)
+        _rollback_seguro(conn, cur)
     return cursos
 
 
@@ -3133,10 +3136,7 @@ def _obtener_cursos_de_area(cur, conn, usuario_id):
                 cursos.append(val)
         return cursos
     except Exception:
-        try:
-            conn.rollback()
-        except Exception:
-            pass
+        _rollback_seguro(conn, cur)
         return []
 
 
@@ -3178,16 +3178,17 @@ def _obtener_estudiantes_seguro(cur, conn, curso_activo=None):
 
     if curso_objetivo:
         try:
-            estudiantes_curso = _buscar_estudiantes_de_curso(cur, curso_objetivo)
-            normalizados = _normalizar_lista_estudiantes(estudiantes_curso)
+            cur.execute(
+                "SELECT * FROM estudiantes WHERE TRIM(grado) ILIKE %s ORDER BY id ASC",
+                (f"%{curso_objetivo}%",),
+            )
+            filas = cur.fetchall()
+            normalizados = _normalizar_lista_estudiantes(filas)
             if normalizados:
                 return normalizados
         except Exception as e_curso:
-            print("Aviso en _buscar_estudiantes_de_curso:", e_curso)
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            print("Aviso consultando estudiantes por curso:", e_curso)
+            _rollback_seguro(conn, cur)
 
     for consulta in (
         "SELECT * FROM estudiantes ORDER BY id ASC",
@@ -3199,10 +3200,7 @@ def _obtener_estudiantes_seguro(cur, conn, curso_activo=None):
             return _normalizar_lista_estudiantes(filas)
         except Exception as e_all:
             print("Aviso cargando estudiantes de respaldo:", e_all)
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            _rollback_seguro(conn, cur)
 
     return []
 
@@ -3239,10 +3237,7 @@ def rubricas():
                 curso_usuario = curso_bd
         except Exception as e_cur_usr:
             print("Aviso en _obtener_curso_del_usuario:", e_cur_usr)
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            _rollback_seguro(conn, cur)
 
         curso_activo, cursos_disponibles, puede_seleccionar_curso = _resolver_acceso_cursos(
             cur=cur,
@@ -3270,10 +3265,7 @@ def rubricas():
             indicadores = cur.fetchall()
         except Exception as e_ind:
             print("Aviso al consultar rubricas_indicadores:", e_ind)
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            _rollback_seguro(conn, cur)
 
         for cod_comp, titulo_comp in COMPETENCIAS_RUBRICA:
             try:
@@ -3288,10 +3280,7 @@ def rubricas():
                 )
                 inds_comp = cur.fetchall()
             except Exception:
-                try:
-                    conn.rollback()
-                except Exception:
-                    pass
+                _rollback_seguro(conn, cur)
                 inds_comp = []
 
             competencias_rubricas.append({
@@ -3354,10 +3343,7 @@ def guardar_rubricas():
             if curso_bd:
                 curso_usuario = curso_bd
         except Exception:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+            _rollback_seguro(conn, cur)
 
         curso_activo, _, _ = _resolver_acceso_cursos(
             cur=cur,
@@ -3388,11 +3374,7 @@ def guardar_rubricas():
         flash("Rúbricas e indicadores guardados correctamente.", "success")
     except Exception as e:
         print("Error al guardar rúbricas:", e)
-        if conn is not None:
-            try:
-                conn.rollback()
-            except Exception:
-                pass
+        _rollback_seguro(conn, cur)
         flash("Ocurrió un error al guardar las rúbricas.", "danger")
     finally:
         if cur is not None and cur is not conn:
