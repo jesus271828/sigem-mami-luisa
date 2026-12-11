@@ -3013,6 +3013,7 @@ def _buscar_estudiantes_de_curso(cur, curso):
 
 #########################################################
 
+import unicodedata
 from flask import request, session, redirect, url_for, render_template, flash
 
 COLORES_MATERIAS = {
@@ -3032,6 +3033,42 @@ COMPETENCIAS_RUBRICA = [
     ("C2", "C2 - Pensamiento Lógico Creativo y Crítico; Resolución de Problemas; Científica y Tecnológica"),
     ("C3", "C3 - Ética y Ciudadana; Desarrollo Personal y Espiritual; Ambiental y de la Salud"),
 ]
+
+EQUIVALENCIAS_GRADO = {
+    "primero": ["primero", "1ro", "1er", "1°", "1", "primer grado", "1ro de primaria", "1ro de secundaria"],
+    "segundo": ["segundo", "2do", "2°", "2", "segundo grado", "2do de primaria", "2do de secundaria"],
+    "tercero": ["tercero", "3ro", "3er", "3°", "3", "tercer grado", "3ro de primaria", "3ro de secundaria"],
+    "cuarto": ["cuarto", "4to", "4°", "4", "cuarto grado", "4to de primaria", "4to de secundaria"],
+    "quinto": ["quinto", "5to", "5°", "5", "quinto grado", "5to de primaria", "5to de secundaria"],
+    "sexto": ["sexto", "6to", "6°", "6", "sexto grado", "6to de primaria", "6to de secundaria"],
+}
+
+
+def _normalizar_texto(texto):
+    if not texto:
+        return ""
+    s = str(texto).strip().lower()
+    s = "".join(
+        c for c in unicodedata.normalize("NFD", s)
+        if unicodedata.category(c) != "Mn"
+    )
+    return " ".join(s.split())
+
+
+def _variantes_curso(curso_texto):
+    limpio = _curso_limpio(curso_texto)
+    if not limpio:
+        return []
+    norm = _normalizar_texto(limpio)
+    variantes = {limpio.strip(), norm}
+
+    for clave, lista_eq in EQUIVALENCIAS_GRADO.items():
+        if norm == clave or norm in lista_eq or any(norm.startswith(v + " ") for v in lista_eq):
+            variantes.add(clave)
+            for eq in lista_eq:
+                variantes.add(eq)
+
+    return [v for v in variantes if v]
 
 
 def _obtener_cursor(conn):
@@ -3166,7 +3203,6 @@ def _resolver_acceso_cursos(cur, conn, rol, curso_usuario, curso_param):
         )
         return activo, disponibles, bool(disponibles)
 
-    # Rol 'docente' titular u otro rol restringido: solo su curso asignado
     fijo = curso_usuario or ""
     return fijo, ([fijo] if fijo else []), False
 
@@ -3175,37 +3211,43 @@ def _obtener_estudiantes_seguro(cur, conn, curso_activo=None, rol=None, usuario_
     rol_limpio = (rol or "").strip().lower()
     curso_objetivo = _curso_limpio(curso_activo)
 
-    # Si no es oficina/admin y no tiene curso asignado, no devolver todos los estudiantes
     if rol_limpio not in ("oficina", "admin") and not curso_objetivo:
         return []
 
     if curso_objetivo:
-        try:
-            cur.execute(
-                "SELECT * FROM estudiantes WHERE LOWER(TRIM(grado)) = LOWER(TRIM(%s)) ORDER BY id ASC",
-                (curso_objetivo,),
-            )
-            filas = cur.fetchall()
-            normalizados = _normalizar_lista_estudiantes(filas)
-            if normalizados:
-                return normalizados
-        except Exception as e_exacto:
-            print("Aviso consultando estudiantes por curso exacto:", e_exacto)
-            _rollback_seguro(conn, cur)
+        variantes = _variantes_curso(curso_objetivo)
+        print(f"[RUBRICAS] Buscando estudiantes para curso='{curso_objetivo}', variantes={variantes}")
 
-        try:
-            cur.execute(
-                "SELECT * FROM estudiantes WHERE TRIM(grado) ILIKE %s ORDER BY id ASC",
-                (f"%{curso_objetivo}%",),
-            )
-            filas = cur.fetchall()
-            return _normalizar_lista_estudiantes(filas)
-        except Exception as e_curso:
-            print("Aviso consultando estudiantes por curso:", e_curso)
-            _rollback_seguro(conn, cur)
-            return []
+        for var in variantes:
+            try:
+                cur.execute(
+                    "SELECT * FROM estudiantes WHERE LOWER(TRIM(grado)) = LOWER(TRIM(%s)) ORDER BY id ASC",
+                    (var,),
+                )
+                filas = cur.fetchall()
+                normalizados = _normalizar_lista_estudiantes(filas)
+                if normalizados:
+                    return normalizados
+            except Exception as e_exacto:
+                print("Aviso consultando estudiantes por variante exacta:", e_exacto)
+                _rollback_seguro(conn, cur)
 
-    # Solo oficina/admin sin curso específico pueden ver el listado general
+        for var in variantes:
+            try:
+                cur.execute(
+                    "SELECT * FROM estudiantes WHERE TRIM(grado) ILIKE %s ORDER BY id ASC",
+                    (f"%{var}%",),
+                )
+                filas = cur.fetchall()
+                normalizados = _normalizar_lista_estudiantes(filas)
+                if normalizados:
+                    return normalizados
+            except Exception as e_like:
+                print("Aviso consultando estudiantes por variante ILIKE:", e_like)
+                _rollback_seguro(conn, cur)
+
+        return []
+
     for consulta in (
         "SELECT * FROM estudiantes ORDER BY id ASC",
         "SELECT * FROM estudiantes ORDER BY 1 ASC",
