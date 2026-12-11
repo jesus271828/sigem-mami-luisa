@@ -3157,8 +3157,6 @@ def _resolver_acceso_cursos(cur, conn, rol, curso_usuario, curso_param):
 
     if rol_limpio == "area":
         disponibles = _obtener_cursos_de_area(cur, conn, usuario_id)
-        if not disponibles:
-            disponibles = _obtener_todos_los_cursos(cur, conn)
         if curso_usuario and curso_usuario not in disponibles:
             disponibles.insert(0, curso_usuario)
         activo = (
@@ -3166,30 +3164,48 @@ def _resolver_acceso_cursos(cur, conn, rol, curso_usuario, curso_param):
             if (curso_param and curso_param in disponibles)
             else (curso_usuario or (disponibles[0] if disponibles else ""))
         )
-        return activo, disponibles, True
+        return activo, disponibles, bool(disponibles)
 
-    # Rol 'docente' titular: solo ve su curso asignado
+    # Rol 'docente' titular u otro rol restringido: solo su curso asignado
     fijo = curso_usuario or ""
     return fijo, ([fijo] if fijo else []), False
 
 
-def _obtener_estudiantes_seguro(cur, conn, curso_activo=None):
+def _obtener_estudiantes_seguro(cur, conn, curso_activo=None, rol=None, usuario_id=None):
+    rol_limpio = (rol or "").strip().lower()
     curso_objetivo = _curso_limpio(curso_activo)
 
+    # Si no es oficina/admin y no tiene curso asignado, no devolver todos los estudiantes
+    if rol_limpio not in ("oficina", "admin") and not curso_objetivo:
+        return []
+
     if curso_objetivo:
+        try:
+            cur.execute(
+                "SELECT * FROM estudiantes WHERE LOWER(TRIM(grado)) = LOWER(TRIM(%s)) ORDER BY id ASC",
+                (curso_objetivo,),
+            )
+            filas = cur.fetchall()
+            normalizados = _normalizar_lista_estudiantes(filas)
+            if normalizados:
+                return normalizados
+        except Exception as e_exacto:
+            print("Aviso consultando estudiantes por curso exacto:", e_exacto)
+            _rollback_seguro(conn, cur)
+
         try:
             cur.execute(
                 "SELECT * FROM estudiantes WHERE TRIM(grado) ILIKE %s ORDER BY id ASC",
                 (f"%{curso_objetivo}%",),
             )
             filas = cur.fetchall()
-            normalizados = _normalizar_lista_estudiantes(filas)
-            if normalizados:
-                return normalizados
+            return _normalizar_lista_estudiantes(filas)
         except Exception as e_curso:
             print("Aviso consultando estudiantes por curso:", e_curso)
             _rollback_seguro(conn, cur)
+            return []
 
+    # Solo oficina/admin sin curso específico pueden ver el listado general
     for consulta in (
         "SELECT * FROM estudiantes ORDER BY id ASC",
         "SELECT * FROM estudiantes ORDER BY 1 ASC",
@@ -3211,6 +3227,7 @@ def rubricas():
         return redirect(url_for("login"))
 
     rol = (session.get("rol") or "").strip().lower()
+    usuario_id = session.get("usuario_id")
     materia_sel = (request.args.get("materia") or "MATEMÁTICA").strip()
     competencia_sel = (request.args.get("competencia") or "C1").strip()
     color_materia, borde_materia = _obtener_colores_materia(materia_sel)
@@ -3247,7 +3264,13 @@ def rubricas():
             curso_param=curso_param,
         )
 
-        estudiantes = _obtener_estudiantes_seguro(cur=cur, conn=conn, curso_activo=curso_activo)
+        estudiantes = _obtener_estudiantes_seguro(
+            cur=cur,
+            conn=conn,
+            curso_activo=curso_activo,
+            rol=rol,
+            usuario_id=usuario_id,
+        )
         bloques_estudiantes = [
             estudiantes[i:i + 12] for i in range(0, len(estudiantes), 12)
         ] or [[]]
